@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Farcaller (spike)",
+  "version": "0.0.3",
+  "description": "spike: タブとブックマークを Spotlight 風に検索する。検証用。",
+  "permissions": ["tabs", "bookmarks", "favicon", "storage", "search", "scripting", "activeTab"],
+  "action": {
+    "default_popup": "launcher.html?mode=popup",
+    "default_title": "タブとブックマークを検索"
+  },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": { "default": "Ctrl+Shift+Space", "mac": "Command+Shift+Space" },
+      "description": "ポップアップで検索窓を開く"
+    },
+    "open-launcher": {
+      "description": "今のページの中央に検索窓を開く（出せないページではポップアップ）。Cmd+T を割り当てる想定"
+    },
+    "reset-pinned": {
+      "description": "今のピン留めタブを、ピン留めしたときの URL に戻す"
+    }
+  },
+  "web_accessible_resources": [
+    { "resources": ["launcher.html"], "matches": ["<all_urls>"] }
+  ],
+  "options_page": "diag.html"
+}

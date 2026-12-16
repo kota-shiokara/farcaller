@@ -1,0 +1,38 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f4f4f6; --panel: #ffffff; --fg: #1d1d1f; --sub: #6e6e73;
+  --sel: #0a66d1; --sel-fg: #fff; --chip: #e5e5ea; --border: #d2d2d7;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1c1c1e; --panel: #2c2c2e; --fg: #f5f5f7; --sub: #a1a1a6;
+          --sel: #0a84ff; --chip: #3a3a3c; --border: #3a3a3c; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", sans-serif;
+       background: var(--bg); color: var(--fg); }
+body.popup { width: 640px; background: var(--panel); }
+body.overlay { background: transparent; overflow: hidden; }
+body.overlay .panel { border-radius: 14px; overflow: hidden; }
+body.window { background: var(--panel); }
+.panel { background: var(--panel); }
+body.newtab .panel { width: min(720px, 92vw); margin: 18vh auto 0; border-radius: 14px;
+                     box-shadow: 0 12px 40px rgba(0,0,0,.18); overflow: hidden; }
+.searchbar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.chip { background: var(--chip); border-radius: 6px; padding: 2px 8px; white-space: nowrap; font-weight: 600; }
+#q { flex: 1; border: 0; outline: 0; background: transparent; color: var(--fg); font-size: 20px; }
+.list { list-style: none; margin: 0; padding: 4px 0; max-height: 60vh; overflow-y: auto; }
+body.popup .list { max-height: 440px; }
+body.overlay .list { max-height: 480px; } /* iframe の高さは中身に合わせて伸ばすので、vh ではなく固定値で上限を決める */
+.row { display: grid; grid-template-columns: 20px 1fr auto; gap: 2px 10px; align-items: center;
+       padding: 6px 16px; cursor: default; }
+.row img, .row .icon { width: 16px; height: 16px; grid-row: span 2; justify-self: center; }
+.row .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .sub { grid-column: 2; color: var(--sub); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .badge { grid-row: span 2; font-size: 11px; color: var(--sub); border: 1px solid var(--border);
+              border-radius: 4px; padding: 0 5px; }
+.row.selected { background: var(--sel); color: var(--sel-fg); }
+.row.selected .sub, .row.selected .badge { color: var(--sel-fg); border-color: var(--sel-fg); }
+.row.hint { color: var(--sub); font-size: 12px; padding: 4px 16px; display: block; }
+mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; }
+.keyhint { font-size: 12px; color: var(--sub); padding: 6px 16px; border-top: 1px solid var(--border); }
+.status { font-size: 11px; color: var(--sub); padding: 6px 16px; border-top: 1px solid var(--border); }

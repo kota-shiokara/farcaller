@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>新しいタブ</title>
+  <link rel="stylesheet" href="launcher.css">
+</head>
+<body>
+  <main class="panel">
+    <div class="searchbar">
+      <span id="chip" class="chip" hidden></span>
+      <input id="q" type="text" autocomplete="off" spellcheck="false" autofocus
+             placeholder="タブ・ブックマークを検索（キーワード + Tab でサイト内検索）">
+    </div>
+    <ul id="list" class="list" role="listbox"></ul>
+    <div id="keyhint" class="keyhint" hidden></div>
+    <footer id="status" class="status"></footer>
+  </main>
+  <script type="module" src="launcher.js"></script>
+</body>
+</html>
