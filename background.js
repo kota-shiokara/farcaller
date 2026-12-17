@@ -42,9 +42,11 @@ async function saveHomes(pinHome) {
   const wins = await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] });
   const backup = [];
   wins.forEach((w, windowIndex) => {
-    w.tabs.filter((t) => t.pinned).forEach((t, pinnedIndex) => {
-      if (pinHome[t.id]) backup.push({ windowIndex, pinnedIndex, homeUrl: pinHome[t.id] });
-    });
+    w.tabs
+      .filter((t) => t.pinned)
+      .forEach((t, pinnedIndex) => {
+        if (pinHome[t.id]) backup.push({ windowIndex, pinnedIndex, homeUrl: pinHome[t.id] });
+      });
   });
   await chrome.storage.local.set({ pinHomeBackup: backup });
 }
@@ -58,15 +60,29 @@ async function rebuildHomes(reason) {
   let fromBackup = 0;
   let fromCurrent = 0;
   wins.forEach((w, windowIndex) => {
-    w.tabs.filter((t) => t.pinned).forEach((t, pinnedIndex) => {
-      const b = pinHomeBackup.find((x) => x.windowIndex === windowIndex && x.pinnedIndex === pinnedIndex);
-      if (current[t.id]) pinHome[t.id] = current[t.id];
-      else if (b) { pinHome[t.id] = b.homeUrl; fromBackup++; }
-      else { pinHome[t.id] = t.url || t.pendingUrl; fromCurrent++; }
-    });
+    w.tabs
+      .filter((t) => t.pinned)
+      .forEach((t, pinnedIndex) => {
+        const b = pinHomeBackup.find(
+          (x) => x.windowIndex === windowIndex && x.pinnedIndex === pinnedIndex,
+        );
+        if (current[t.id]) pinHome[t.id] = current[t.id];
+        else if (b) {
+          pinHome[t.id] = b.homeUrl;
+          fromBackup++;
+        } else {
+          pinHome[t.id] = t.url || t.pendingUrl;
+          fromCurrent++;
+        }
+      });
   });
   await saveHomes(pinHome);
-  await log("pin-home-rebuild", { reason, pinned: Object.keys(pinHome).length, fromBackup, fromCurrent });
+  await log("pin-home-rebuild", {
+    reason,
+    pinned: Object.keys(pinHome).length,
+    fromBackup,
+    fromCurrent,
+  });
 }
 
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
@@ -122,11 +138,24 @@ async function openWindowFallback(tab) {
   const height = 480;
   const left = Math.round((win.left ?? 0) + ((win.width ?? width) - width) / 2);
   const top = Math.round((win.top ?? 0) + (win.height ?? height) * 0.15);
-  const q = new URLSearchParams({ mode: "window", tab: String(tab?.id ?? ""), win: String(win.id) });
-  await chrome.windows.create({ url: `launcher.html?${q}`, type: "popup", width, height, left, top, focused: true });
+  const q = new URLSearchParams({
+    mode: "window",
+    tab: String(tab?.id ?? ""),
+    win: String(win.id),
+  });
+  await chrome.windows.create({
+    url: `launcher.html?${q}`,
+    type: "popup",
+    width,
+    height,
+    left,
+    top,
+    focused: true,
+  });
 }
 
-const RESTRICTED = /^(chrome|chrome-extension|chrome-search|chrome-untrusted|devtools|view-source|about|edge):|^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)/;
+const RESTRICTED =
+  /^(chrome|chrome-extension|chrome-search|chrome-untrusted|devtools|view-source|about|edge):|^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)/;
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command === "reset-pinned") {
@@ -139,7 +168,10 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   //    失敗を待ってから openPopup() を呼ぶと、ショートカット由来の「ユーザー操作」扱いが切れるかもしれないため）
   if (tab?.id != null && !RESTRICTED.test(tab.url || "")) {
     try {
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["overlay-host.js"] });
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ["overlay-host.js"],
+      });
       await log("open-launcher", { ...entry, via: "overlay", ok: true });
       return;
     } catch (e) {
@@ -159,7 +191,12 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
     await openWindowFallback(tab);
     await log("open-launcher", { ...entry, via: "window", ok: true });
   } catch (e) {
-    await log("open-launcher", { ...entry, via: "none", ok: false, windowError: String(e?.message || e) });
+    await log("open-launcher", {
+      ...entry,
+      via: "none",
+      ok: false,
+      windowError: String(e?.message || e),
+    });
   }
 });
 
@@ -175,7 +212,11 @@ async function openUrl(url, where, currentTabId, baseTabId) {
     let base = null;
     if (baseTabId != null) base = await chrome.tabs.get(baseTabId).catch(() => null);
     if (!base) [base] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    await chrome.tabs.create({ url, index: base ? base.index + 1 : undefined, windowId: base?.windowId });
+    await chrome.tabs.create({
+      url,
+      index: base ? base.index + 1 : undefined,
+      windowId: base?.windowId,
+    });
     if (base) await chrome.windows.update(base.windowId, { focused: true });
   }
 }

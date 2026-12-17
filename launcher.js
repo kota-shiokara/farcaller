@@ -1,6 +1,15 @@
 // ランチャー UI。mode=overlay（ページ中央の iframe）/ popup / window（独立ウィンドウ）/ newtab（新しいタブの置き換え、既定）。
 import {
-  prepare, merge, rank, norm, findKeyword, buildSearchUrl, looksLikeUrl, hostOf, DEFAULT_KEYWORDS, isDrifted,
+  buildSearchUrl,
+  DEFAULT_KEYWORDS,
+  findKeyword,
+  hostOf,
+  isDrifted,
+  looksLikeUrl,
+  merge,
+  norm,
+  prepare,
+  rank,
 } from "./core.js";
 
 const T0 = performance.now();
@@ -19,12 +28,12 @@ const send = (msg) => chrome.runtime.sendMessage(msg);
 const state = {
   items: [],
   keywords: DEFAULT_KEYWORDS,
-  chip: null,          // 検索モード中のキーワード
+  chip: null, // 検索モード中のキーワード
   rows: [],
   sel: 0,
-  selfTabId: null,     // newtab のとき自分のタブ
-  activeTabId: null,   // popup のとき今見ているタブ
-  prevHost: "",        // 「このサイト内を検索」に使うホスト
+  selfTabId: null, // newtab のとき自分のタブ
+  activeTabId: null, // popup のとき今見ているタブ
+  prevHost: "", // 「このサイト内を検索」に使うホスト
   mruRank: new Map(),
   firstKeyAt: null,
 };
@@ -46,7 +55,13 @@ for (const ms of [0, 100, 500, 1500, 3000]) {
     }
   }, ms);
 }
-window.addEventListener("keydown", () => { state.firstKeyAt ??= performance.now(); }, { capture: true });
+window.addEventListener(
+  "keydown",
+  () => {
+    state.firstKeyAt ??= performance.now();
+  },
+  { capture: true },
+);
 window.addEventListener("focus", () => $q.focus());
 
 async function applyFocusStrategy() {
@@ -73,7 +88,13 @@ function flattenBookmarks(nodes, path, out) {
   for (const n of nodes) {
     if (n.url) {
       if (n.url.startsWith("javascript:")) continue; // ブックマークレットは除外
-      out.push({ kind: "bookmark", title: n.title, url: n.url, bookmarkId: n.id, folderPath: path });
+      out.push({
+        kind: "bookmark",
+        title: n.title,
+        url: n.url,
+        bookmarkId: n.id,
+        folderPath: path,
+      });
     } else if (n.children) {
       flattenBookmarks(n.children, n.title ? [...path, n.title] : path, out);
     }
@@ -93,7 +114,7 @@ async function collect() {
   const t2 = performance.now();
   if (keywords) state.keywords = keywords;
   // 自分のタブを候補から外すのは newtab のときだけ（overlay の iframe でも getCurrent はページのタブを返しうる）
-  state.selfTabId = MODE === "newtab" ? self?.id ?? null : null;
+  state.selfTabId = MODE === "newtab" ? (self?.id ?? null) : null;
 
   if (MODE !== "newtab") {
     // window のときは SW が元のタブを渡してくる。それ以外は今アクティブなタブ
@@ -120,8 +141,14 @@ async function collect() {
   const tabItems = tabs
     .filter((t) => t.id !== state.selfTabId)
     .map((t) => ({
-      kind: "tab", title: t.title, url: t.url || t.pendingUrl || "", tabId: t.id, windowId: t.windowId,
-      index: t.index, pinned: t.pinned, audible: t.audible,
+      kind: "tab",
+      title: t.title,
+      url: t.url || t.pendingUrl || "",
+      tabId: t.id,
+      windowId: t.windowId,
+      index: t.index,
+      pinned: t.pinned,
+      audible: t.audible,
       homeUrl: t.pinned ? pinHome[t.id] : undefined,
       drifted: t.pinned && isDrifted(pinHome[t.id], t.url),
     }));
@@ -129,7 +156,9 @@ async function collect() {
   state.items = merge(tabItems, bmItems).map(prepare);
   // ウィンドウ ID（54478603 のような内部値）ではなく、出てきた順の番号で見せる。1 枚だけなら出さない
   const winIds = [...new Set(tabs.map((t) => t.windowId))];
-  state.windowLabel = new Map(winIds.length > 1 ? winIds.map((id, i) => [id, `ウィンドウ ${i + 1}`]) : []);
+  state.windowLabel = new Map(
+    winIds.length > 1 ? winIds.map((id, i) => [id, `ウィンドウ ${i + 1}`]) : [],
+  );
   const t3 = performance.now();
 
   const timing = {
@@ -158,14 +187,24 @@ function buildRows() {
     if (text.trim()) rows.push({ type: "kwsearch", kw: state.chip, text });
     const host = hostOf(state.chip.urlTemplate.replace("%s", "x"));
     if (text.trim()) {
-      for (const r of rank(state.items, text, { ...rankOpts(), hostFilter: host })) rows.push({ type: "item", ...r });
+      for (const r of rank(state.items, text, { ...rankOpts(), hostFilter: host }))
+        rows.push({ type: "item", ...r });
     }
   } else {
     const kindFilter = state.chip?.kind === "filter" ? state.chip.filter : undefined;
     const kw = state.chip ? null : findKeyword(text, state.keywords);
-    if (kw) rows.push({ type: "hint", text: `Tab キーで「${kw.name}」${kw.kind === "search" ? "を検索" : "に絞り込み"}` });
-    if (!state.chip && looksLikeUrl(text)) rows.push({ type: "url", url: /^https?:/i.test(text) ? text.trim() : "https://" + text.trim() });
-    for (const r of rank(state.items, text, { ...rankOpts(), kindFilter })) rows.push({ type: "item", ...r });
+    if (kw)
+      rows.push({
+        type: "hint",
+        text: `Tab キーで「${kw.name}」${kw.kind === "search" ? "を検索" : "に絞り込み"}`,
+      });
+    if (!state.chip && looksLikeUrl(text))
+      rows.push({
+        type: "url",
+        url: /^https?:/i.test(text) ? text.trim() : "https://" + text.trim(),
+      });
+    for (const r of rank(state.items, text, { ...rankOpts(), kindFilter }))
+      rows.push({ type: "item", ...r });
     if (!state.chip && text.trim()) {
       rows.push({ type: "web", text });
       if (state.prevHost) rows.push({ type: "site", text, host: state.prevHost });
@@ -189,7 +228,10 @@ function highlight(title, query) {
   const terms = norm(query).split(" ").filter(Boolean);
   const span = document.createElement("span");
   span.className = "title";
-  if (!terms.length) { span.textContent = title; return span; }
+  if (!terms.length) {
+    span.textContent = title;
+    return span;
+  }
   // 正規化後の文字列と元の文字列は長さが変わりうるので、元文字列を1文字ずつ正規化して対応づける
   const chars = [...title];
   const normChars = chars.map((c) => norm(c) || c);
@@ -204,8 +246,11 @@ function highlight(title, query) {
     const len = normChars[ci].length;
     const on = marks.slice(pos, pos + len).some(Boolean);
     pos += len;
-    if (on) { const m = document.createElement("mark"); m.textContent = chars[ci]; span.append(m); }
-    else span.append(chars[ci]);
+    if (on) {
+      const m = document.createElement("mark");
+      m.textContent = chars[ci];
+      span.append(m);
+    } else span.append(chars[ci]);
   }
   return span;
 }
@@ -214,21 +259,27 @@ function rowEl(row, i) {
   const li = document.createElement("li");
   li.className = "row" + (i === state.sel ? " selected" : "");
   li.dataset.i = i;
-  const sub = document.createElement("span"); sub.className = "sub";
-  const badge = document.createElement("span"); badge.className = "badge";
+  const sub = document.createElement("span");
+  sub.className = "sub";
+  const badge = document.createElement("span");
+  badge.className = "badge";
   let icon = document.createElement("img");
   let title;
 
   switch (row.type) {
     case "hint":
-      li.className = "row hint"; li.textContent = row.text; return li;
+      li.className = "row hint";
+      li.textContent = row.text;
+      return li;
     case "item": {
       const it = row.item;
       icon.src = favicon(it.url);
       title = highlight(it.title || it.url, $q.value);
-      const where = it.kind === "tab" ? state.windowLabel?.get(it.windowId) : (it.folderPath || []).join(" / ");
+      const where =
+        it.kind === "tab" ? state.windowLabel?.get(it.windowId) : (it.folderPath || []).join(" / ");
       sub.textContent = where ? `${it.host} · ${where}` : it.host;
-      badge.textContent = it.kind === "tab" ? (it.alsoBookmarked ? "タブ★" : "タブ") : "ブックマーク";
+      badge.textContent =
+        it.kind === "tab" ? (it.alsoBookmarked ? "タブ★" : "タブ") : "ブックマーク";
       if (it.pinned) badge.textContent += " 📌";
       if (it.drifted) {
         badge.textContent += " 固定時から移動";
@@ -239,25 +290,41 @@ function rowEl(row, i) {
     }
     case "kwsearch":
       icon.src = favicon(row.kw.urlTemplate.replace("%s", ""));
-      title = document.createElement("span"); title.className = "title";
+      title = document.createElement("span");
+      title.className = "title";
       title.textContent = `${row.kw.name} で「${row.text}」を検索`;
       sub.textContent = buildSearchUrl(row.kw, row.text);
       badge.textContent = "サイト内検索";
       break;
     case "url":
-      icon = document.createElement("span"); icon.className = "icon"; icon.textContent = "↗";
-      title = document.createElement("span"); title.className = "title"; title.textContent = row.url;
-      sub.textContent = "この URL を開く"; badge.textContent = "URL";
+      icon = document.createElement("span");
+      icon.className = "icon";
+      icon.textContent = "↗";
+      title = document.createElement("span");
+      title.className = "title";
+      title.textContent = row.url;
+      sub.textContent = "この URL を開く";
+      badge.textContent = "URL";
       break;
     case "web":
-      icon = document.createElement("span"); icon.className = "icon"; icon.textContent = "🔍";
-      title = document.createElement("span"); title.className = "title"; title.textContent = `「${row.text}」をウェブで検索`;
-      sub.textContent = "既定の検索エンジン"; badge.textContent = "検索";
+      icon = document.createElement("span");
+      icon.className = "icon";
+      icon.textContent = "🔍";
+      title = document.createElement("span");
+      title.className = "title";
+      title.textContent = `「${row.text}」をウェブで検索`;
+      sub.textContent = "既定の検索エンジン";
+      badge.textContent = "検索";
       break;
     case "site":
-      icon = document.createElement("span"); icon.className = "icon"; icon.textContent = "🔍";
-      title = document.createElement("span"); title.className = "title"; title.textContent = `${row.host} 内で「${row.text}」を検索`;
-      sub.textContent = `site:${row.host} ${row.text}`; badge.textContent = "検索";
+      icon = document.createElement("span");
+      icon.className = "icon";
+      icon.textContent = "🔍";
+      title = document.createElement("span");
+      title.className = "title";
+      title.textContent = `${row.host} 内で「${row.text}」を検索`;
+      sub.textContent = `site:${row.host} ${row.text}`;
+      badge.textContent = "検索";
       break;
   }
   li.append(icon, title, badge, sub);
@@ -266,7 +333,9 @@ function rowEl(row, i) {
 
 function render(rankMs) {
   $list.replaceChildren(...state.rows.map(rowEl));
-  requestAnimationFrame(() => postToHost({ type: "launcher:resize", height: document.querySelector(".panel").offsetHeight }));
+  requestAnimationFrame(() =>
+    postToHost({ type: "launcher:resize", height: document.querySelector(".panel").offsetHeight }),
+  );
   $list.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
   if (rankMs != null) $status.dataset.rank = `${rankMs.toFixed(1)}ms`;
   const base = $status.textContent.replace(/ · 検索 .*$/, "");
@@ -307,7 +376,10 @@ function postToHost(msg) {
 }
 window.addEventListener("message", (e) => {
   if (MODE !== "overlay" || e.source !== window.parent) return;
-  if (e.data?.type === "launcher:focus") { $q.focus(); $q.select(); }
+  if (e.data?.type === "launcher:focus") {
+    $q.focus();
+    $q.select();
+  }
 });
 
 async function execute(row, mods) {
@@ -317,7 +389,8 @@ async function execute(row, mods) {
     const it = row.item;
     if (mods.shift) {
       await send({ type: "setHome", tabId: it.tabId });
-      it.homeUrl = it.url; it.drifted = false;
+      it.homeUrl = it.url;
+      it.drifted = false;
       return render();
     }
     if (it.homeUrl) {
@@ -335,16 +408,26 @@ async function execute(row, mods) {
 
   if (row.type === "item" && row.item.kind === "tab" && !(mods.cmd || mods.shift)) {
     const it = row.item;
-    await send({ type: "switch", tabId: it.tabId, windowId: it.windowId, closeTabId: newtab ? state.selfTabId : null });
+    await send({
+      type: "switch",
+      tabId: it.tabId,
+      windowId: it.windowId,
+      closeTabId: newtab ? state.selfTabId : null,
+    });
     return closeUi();
   }
   // タブ行 + Cmd: newtab ならこのタブで同じ URL、popup なら新しいタブ
-  if (row.type === "item" && row.item.kind === "tab" && mods.cmd) where = newtab ? "current" : "newTab";
+  if (row.type === "item" && row.item.kind === "tab" && mods.cmd)
+    where = newtab ? "current" : "newTab";
 
   const url =
-    row.type === "item" ? row.item.url :
-    row.type === "url" ? row.url :
-    row.type === "kwsearch" ? buildSearchUrl(row.kw, row.text) : null;
+    row.type === "item"
+      ? row.item.url
+      : row.type === "url"
+        ? row.url
+        : row.type === "kwsearch"
+          ? buildSearchUrl(row.kw, row.text)
+          : null;
   if (url) {
     await send({ type: "open", url, where, currentTabId, baseTabId: state.activeTabId });
   } else if (row.type === "web" || row.type === "site") {
@@ -365,28 +448,41 @@ function setChip(kw) {
 $q.addEventListener("input", buildRows);
 $q.addEventListener("keydown", (e) => {
   const cmd = e.metaKey || e.ctrlKey;
-  if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) { e.preventDefault(); moveSel(1); }
-  else if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) { e.preventDefault(); moveSel(-1); }
-  else if (e.key === "Enter" && !e.isComposing) {
+  if (e.key === "ArrowDown" || (e.ctrlKey && e.key === "n")) {
+    e.preventDefault();
+    moveSel(1);
+  } else if (e.key === "ArrowUp" || (e.ctrlKey && e.key === "p")) {
+    e.preventDefault();
+    moveSel(-1);
+  } else if (e.key === "Enter" && !e.isComposing) {
     e.preventDefault();
     execute(state.rows[state.sel], { cmd, shift: e.shiftKey, alt: e.altKey });
   } else if (e.key === "Tab" && !e.shiftKey) {
     const kw = state.chip ? null : findKeyword($q.value, state.keywords);
-    if (kw) { e.preventDefault(); setChip(kw); }
-    else e.preventDefault(); // ランチャー内でフォーカスは動かさない
+    if (kw) {
+      e.preventDefault();
+      setChip(kw);
+    } else e.preventDefault(); // ランチャー内でフォーカスは動かさない
   } else if (e.key === "Backspace" && state.chip && $q.value === "") {
-    e.preventDefault(); setChip(null);
+    e.preventDefault();
+    setChip(null);
   } else if (e.key === "Escape") {
     e.preventDefault();
-    if ($q.value || state.chip) { setChip(null); }
-    else if (MODE === "newtab" && state.selfTabId != null) send({ type: "close", tabId: state.selfTabId });
+    if ($q.value || state.chip) {
+      setChip(null);
+    } else if (MODE === "newtab" && state.selfTabId != null)
+      send({ type: "close", tabId: state.selfTabId });
     else closeUi();
   }
 });
 $list.addEventListener("click", (e) => {
   const li = e.target.closest(".row");
   if (!li) return;
-  execute(state.rows[+li.dataset.i], { cmd: e.metaKey || e.ctrlKey, shift: e.shiftKey, alt: e.altKey });
+  execute(state.rows[+li.dataset.i], {
+    cmd: e.metaKey || e.ctrlKey,
+    shift: e.shiftKey,
+    alt: e.altKey,
+  });
 });
 
 // ---------- 起動 ----------

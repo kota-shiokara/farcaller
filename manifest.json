@@ -21,8 +21,6 @@
       "description": "今のピン留めタブを、ピン留めしたときの URL に戻す"
     }
   },
-  "web_accessible_resources": [
-    { "resources": ["launcher.html"], "matches": ["<all_urls>"] }
-  ],
+  "web_accessible_resources": [{ "resources": ["launcher.html"], "matches": ["<all_urls>"] }],
   "options_page": "diag.html"
 }

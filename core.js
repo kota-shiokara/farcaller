@@ -17,7 +17,7 @@ function charClass(c) {
   if (/[0-9]/.test(c)) return "d";
   if (/[ぁ-ゟ]/.test(c)) return "h"; // ひらがな（カタカナも正規化済み）
   if (/[一-鿿㐀-䶿]/.test(c)) return "k"; // 漢字
-  if (/[\s\-_./:|・()\[\]【】「」]/.test(c)) return "s";
+  if (/[\s\-_./:|・()[\]【】「」]/.test(c)) return "s";
   return "o";
 }
 
@@ -168,7 +168,11 @@ export function rank(items, query, opts = {}) {
   const results = [];
   for (const it of items) {
     if (opts.kindFilter && it.kind !== opts.kindFilter) continue;
-    if (opts.hostFilter && !(it.host === opts.hostFilter || it.host.endsWith("." + opts.hostFilter))) continue;
+    if (
+      opts.hostFilter &&
+      !(it.host === opts.hostFilter || it.host.endsWith("." + opts.hostFilter))
+    )
+      continue;
     let score;
     if (terms.length === 0) {
       // 空入力: MRU 順のタブのみ（今のタブを除く）
@@ -194,7 +198,7 @@ export function rank(items, query, opts = {}) {
     (a, b) =>
       b.score - a.score ||
       (a.item.title || "").length - (b.item.title || "").length ||
-      (a.item.index ?? 0) - (b.item.index ?? 0)
+      (a.item.index ?? 0) - (b.item.index ?? 0),
   );
   return results.slice(0, opts.limit ?? (terms.length === 0 ? 10 : 50));
 }
@@ -214,11 +218,31 @@ export function isDrifted(homeUrl, currentUrl) {
 // ---------- サイト内検索 ----------
 
 export const DEFAULT_KEYWORDS = [
-  { kind: "search", keyword: "g", name: "Google", urlTemplate: "https://www.google.com/search?q=%s" },
-  { kind: "search", keyword: "yt", name: "YouTube", urlTemplate: "https://www.youtube.com/results?search_query=%s" },
+  {
+    kind: "search",
+    keyword: "g",
+    name: "Google",
+    urlTemplate: "https://www.google.com/search?q=%s",
+  },
+  {
+    kind: "search",
+    keyword: "yt",
+    name: "YouTube",
+    urlTemplate: "https://www.youtube.com/results?search_query=%s",
+  },
   { kind: "search", keyword: "gh", name: "GitHub", urlTemplate: "https://github.com/search?q=%s" },
-  { kind: "search", keyword: "w", name: "Wikipedia", urlTemplate: "https://ja.wikipedia.org/w/index.php?search=%s" },
-  { kind: "search", keyword: "mdn", name: "MDN", urlTemplate: "https://developer.mozilla.org/ja/search?q=%s" },
+  {
+    kind: "search",
+    keyword: "w",
+    name: "Wikipedia",
+    urlTemplate: "https://ja.wikipedia.org/w/index.php?search=%s",
+  },
+  {
+    kind: "search",
+    keyword: "mdn",
+    name: "MDN",
+    urlTemplate: "https://developer.mozilla.org/ja/search?q=%s",
+  },
   { kind: "filter", keyword: "t", name: "タブ", filter: "tab" },
   { kind: "filter", keyword: "b", name: "ブックマーク", filter: "bookmark" },
 ];
