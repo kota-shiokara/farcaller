@@ -1,0 +1,16 @@
+{
+  "name": "farcaller",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node scripts/check-manifest.mjs && biome check --error-on-warnings . && tsc -p jsconfig.json && node --test",
+    "fix": "biome check --write .",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}

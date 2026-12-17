@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>spike 診断</title>
+  <style>
+    body { font: 14px/1.5 -apple-system, "Hiragino Sans", sans-serif; max-width: 880px; margin: 24px auto; padding: 0 16px; }
+    section { border: 1px solid #ccc; border-radius: 8px; padding: 8px 16px 12px; margin: 12px 0; }
+    h2 { font-size: 15px; margin: 8px 0; }
+    pre { background: rgba(127,127,127,.12); padding: 8px; border-radius: 6px; white-space: pre-wrap; max-height: 320px; overflow: auto; }
+    button { margin: 2px 6px 2px 0; }
+    .warn { color: #b25000; font-size: 12px; }
+    img { width: 16px; height: 16px; vertical-align: middle; margin-right: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Farcaller — spike 診断</h1>
+  <p>各項目のボタンを押して結果を確かめる。最後に「結果を Markdown でコピー」で thought-experiment の spike 結果メモに貼る。</p>
+
+  <section>
+    <h2>0. 環境</h2>
+    <pre id="env"></pre>
+  </section>
+
+  <section>
+    <h2>1. 新しいタブのフォーカス（最優先）</h2>
+    <p>方式を選んでから Cmd+T を何度か押し、<b>すぐに文字を打つ</b>。打った文字がランチャーの入力欄に入るか、アドレスバーに入るかを目で見る。下のログには、ページ側から見たフォーカス状態が記録される。</p>
+    <label><input type="radio" name="fs" value="none"> none（autofocus のみ）</label>
+    <label><input type="radio" name="fs" value="redirect"> redirect（拡張の別 URL に tabs.update）</label>
+    <label><input type="radio" name="fs" value="recreate"> recreate（タブを作り直す）</label>
+    <div><button id="focusShow">ログを表示</button><button id="logClear">ログを消す</button></div>
+    <pre id="focusOut"></pre>
+  </section>
+
+  <section>
+    <h2>2. 候補集めの所要時間</h2>
+    <button id="timing">5 回計測</button>
+    <pre id="timingOut"></pre>
+  </section>
+
+  <section>
+    <h2>3. tab.lastAccessed</h2>
+    <button id="lastAccessed">調べる</button>
+    <pre id="lastAccessedOut"></pre>
+  </section>
+
+  <section>
+    <h2>4. ショートカット（Cmd+T を割り当てられるか）</h2>
+    <p><code>chrome://extensions/shortcuts</code> で「（検証用）Cmd+T を割り当てられるか試す」に Cmd+T を入れてみる。入らなければ予約キー。入った場合は、普通のページで Cmd+T を押し、新しいタブが開くかポップアップが出るかを見る（下のログに onCommand の結果が出る）。</p>
+    <button id="cmds">現在の割り当てを表示</button>
+    <button id="openShortcuts">ショートカット設定を開く（tabs.create で開けるかの検証も兼ねる）</button>
+    <pre id="cmdsOut"></pre>
+  </section>
+
+  <section>
+    <h2>5. action.openPopup()</h2>
+    <p>このページのボタン（ユーザー操作あり）から呼ぶ場合と、onCommand（4 のショートカット）から呼ぶ場合の両方を見る。</p>
+    <button id="openPopup">ここから openPopup()</button>
+    <pre id="openPopupOut"></pre>
+  </section>
+
+  <section>
+    <h2>6. favicon（_favicon）</h2>
+    <button id="favicon">開いているタブ上位 5 件で試す</button>
+    <pre id="faviconOut"></pre>
+  </section>
+
+  <section>
+    <h2>7. tabs.create で開けない URL</h2>
+    <p class="warn">成功するとタブが開く。開いたタブは手で閉じてよい。</p>
+    <button data-url="javascript:void(0)">javascript:</button>
+    <button data-url="chrome://version">chrome://version</button>
+    <button data-url="file:///">file:///</button>
+    <pre id="createOut"></pre>
+  </section>
+
+  <section>
+    <h2>8. %s を含む URL をブックマークに保存できるか</h2>
+    <p class="warn">「その他のブックマーク」に一時フォルダ「spike-tmp」を作り、ブックマークを 1 件作って読み戻し、フォルダごと削除する。</p>
+    <button id="bmPercent">試す</button>
+    <pre id="bmPercentOut"></pre>
+  </section>
+
+  <section>
+    <h2>9. chrome.search</h2>
+    <button id="search">API の有無を確認</button>
+    <pre id="searchOut"></pre>
+  </section>
+
+  <section>
+    <h2>まとめ</h2>
+    <button id="copy">結果を Markdown でコピー</button>
+    <pre id="summary"></pre>
+  </section>
+
+  <script type="module" src="diag.js"></script>
+</body>
+</html>
