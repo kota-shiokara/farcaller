@@ -12,19 +12,86 @@ import {
   rank,
 } from "./core.js";
 
+// ---------- 型 ----------
+
+/** @typedef {import("./core.js").BookmarkItem} BookmarkItem */
+/** @typedef {import("./core.js").Keyword} Keyword */
+/** @typedef {import("./core.js").SearchKeyword} SearchKeyword */
+/** @typedef {import("./background.js").Message} Message */
+/** @typedef {import("./background.js").PinHome} PinHome */
+/** @typedef {import("./background.js").Where} Where */
+
+/**
+ * ID を持つタブ。tabs.query などが返すタブは必ず ID を持つ。
+ * @typedef {chrome.tabs.Tab & { id: number }} TabWithId
+ */
+
+/**
+ * このページが作るタブの候補。ウィンドウと並び順をいつも持つ。
+ * @typedef {import("./core.js").TabItem & { windowId: number, index: number }} LauncherTab
+ */
+
+/**
+ * 前処理を済ませた候補。
+ * @typedef {(LauncherTab | BookmarkItem) & import("./core.js").Prepared} LauncherItem
+ */
+
+/**
+ * 候補リストの 1 行。
+ * @typedef {{ type: "hint", text: string }
+ *   | { type: "item", item: LauncherItem, score: number }
+ *   | { type: "kwsearch", kw: SearchKeyword, text: string }
+ *   | { type: "url", url: string }
+ *   | { type: "web", text: string }
+ *   | { type: "site", text: string, host: string }} Row
+ */
+
+/** @typedef {{ cmd: boolean, shift: boolean, alt: boolean }} Mods 押されていた修飾キー */
+
+/**
+ * overlay のとき、ページ側のホスト（overlay-host.js）へ送るメッセージ（overlay-protocol.md 4章）。
+ * @typedef {{ type: "launcher:ready" }
+ *   | { type: "launcher:resize", height: number }
+ *   | { type: "launcher:close" }} ToHostMessage
+ */
+
+/**
+ * @typedef {object} State
+ * @property {LauncherItem[]} items
+ * @property {Keyword[]} keywords
+ * @property {Keyword | null} chip 検索モード中のキーワード
+ * @property {Row[]} rows
+ * @property {number} sel
+ * @property {number | null} selfTabId newtab のとき自分のタブ
+ * @property {number | null} activeTabId popup のとき今見ているタブ
+ * @property {string} prevHost 「このサイト内を検索」に使うホスト
+ * @property {Map<number, number>} mruRank
+ * @property {number | null} firstKeyAt
+ * @property {Map<number, string>} [windowLabel] ウィンドウ ID → 見せる名前。collect() が入れる
+ */
+
+/**
+ * @param {chrome.tabs.Tab} t
+ * @returns {t is TabWithId}
+ */
+const hasId = (t) => t.id !== undefined;
+
 const T0 = performance.now();
 const params = new URLSearchParams(location.search);
 const MODE = params.get("mode") || "newtab";
 document.body.classList.add(MODE);
 
-const $q = document.getElementById("q");
-const $list = document.getElementById("list");
-const $chip = document.getElementById("chip");
-const $status = document.getElementById("status");
+// launcher.html に必ずある要素
+const $q = /** @type {HTMLInputElement} */ (document.getElementById("q"));
+const $list = /** @type {HTMLElement} */ (document.getElementById("list"));
+const $chip = /** @type {HTMLElement} */ (document.getElementById("chip"));
+const $status = /** @type {HTMLElement} */ (document.getElementById("status"));
 const $keyhint = document.getElementById("keyhint");
 
+/** @param {Message} msg */
 const send = (msg) => chrome.runtime.sendMessage(msg);
 
+/** @type {State} */
 const state = {
   items: [],
   keywords: DEFAULT_KEYWORDS,
@@ -40,6 +107,7 @@ const state = {
 
 // ---------- フォーカス検証（cmd-t-newtab.md の最大の懸念） ----------
 
+/** @type {{ mode: string, redirected: boolean, samples: { ms: number, docHasFocus: boolean, inputFocused: boolean }[], firstKeyMs?: number | null }} */
 const focusProbe = { mode: MODE, redirected: params.has("r"), samples: [] };
 // 3 秒後にまとめて記録する（Cmd+T 直後に打った最初のキーがページに届いたかを firstKeyMs で見る）
 for (const ms of [0, 100, 500, 1500, 3000]) {
@@ -66,9 +134,11 @@ window.addEventListener("focus", () => $q.focus());
 
 async function applyFocusStrategy() {
   if (MODE !== "newtab" || params.has("r")) return false;
-  const { focusStrategy = "none" } = await chrome.storage.local.get("focusStrategy");
+  const { focusStrategy = "none" } = /** @type {{ focusStrategy?: string }} */ (
+    await chrome.storage.local.get("focusStrategy")
+  );
   const self = await chrome.tabs.getCurrent();
-  if (!self) return false;
+  if (!self || !hasId(self)) return false;
   const url = chrome.runtime.getURL("launcher.html?mode=newtab&r=1");
   if (focusStrategy === "redirect") {
     await chrome.tabs.update(self.id, { url });
@@ -84,6 +154,12 @@ async function applyFocusStrategy() {
 
 // ---------- 候補を集める ----------
 
+/**
+ * @param {chrome.bookmarks.BookmarkTreeNode[]} nodes
+ * @param {string[]} path
+ * @param {BookmarkItem[]} out
+ * @returns {BookmarkItem[]}
+ */
 function flattenBookmarks(nodes, path, out) {
   for (const n of nodes) {
     if (n.url) {
@@ -104,20 +180,24 @@ function flattenBookmarks(nodes, path, out) {
 
 async function collect() {
   const t1 = performance.now();
-  const [tabs, tree, self, { mru = [], pinHome = {} }, { keywords }] = await Promise.all([
+  const [allTabs, tree, self, { mru = [], pinHome = {} }, { keywords }] = await Promise.all([
     chrome.tabs.query({}),
     chrome.bookmarks.getTree(),
     chrome.tabs.getCurrent(),
-    chrome.storage.session.get(["mru", "pinHome"]),
-    chrome.storage.sync.get("keywords"),
+    /** @type {Promise<{ mru?: number[], pinHome?: PinHome }>} */ (
+      chrome.storage.session.get(["mru", "pinHome"])
+    ),
+    /** @type {Promise<{ keywords?: Keyword[] }>} */ (chrome.storage.sync.get("keywords")),
   ]);
   const t2 = performance.now();
+  const tabs = allTabs.filter(hasId); // query が返すタブは必ず ID を持つ。型を絞るだけ
   if (keywords) state.keywords = keywords;
   // 自分のタブを候補から外すのは newtab のときだけ（overlay の iframe でも getCurrent はページのタブを返しうる）
   state.selfTabId = MODE === "newtab" ? (self?.id ?? null) : null;
 
   if (MODE !== "newtab") {
     // window のときは SW が元のタブを渡してくる。それ以外は今アクティブなタブ
+    /** @type {chrome.tabs.Tab | null | undefined} */
     let active = null;
     if (params.get("tab")) active = tabs.find((t) => t.id === Number(params.get("tab"))) || null;
     if (!active) [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
@@ -130,7 +210,11 @@ async function collect() {
   const order = hasLastAccessed
     ? [...tabs].sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0)).map((t) => t.id)
     : mru;
-  order.filter((id) => id !== state.selfTabId).forEach((id, i) => state.mruRank.set(id, i));
+  order
+    .filter((id) => id !== state.selfTabId)
+    .forEach((id, i) => {
+      state.mruRank.set(id, i);
+    });
   if (MODE === "newtab") {
     // Cmd+T を押す前に見ていたタブ = 自分を除いた MRU 先頭
     const prevId = order.find((id) => id !== state.selfTabId);
@@ -141,7 +225,7 @@ async function collect() {
   const tabItems = tabs
     .filter((t) => t.id !== state.selfTabId)
     .map((t) => ({
-      kind: "tab",
+      kind: /** @type {const} */ ("tab"),
       title: t.title,
       url: t.url || t.pendingUrl || "",
       tabId: t.id,
@@ -180,6 +264,7 @@ async function collect() {
 
 function buildRows() {
   const text = $q.value;
+  /** @type {Row[]} */
   const rows = [];
   const t = performance.now();
 
@@ -201,7 +286,7 @@ function buildRows() {
     if (!state.chip && looksLikeUrl(text))
       rows.push({
         type: "url",
-        url: /^https?:/i.test(text) ? text.trim() : "https://" + text.trim(),
+        url: /^https?:/i.test(text) ? text.trim() : `https://${text.trim()}`,
       });
     for (const r of rank(state.items, text, { ...rankOpts(), kindFilter }))
       rows.push({ type: "item", ...r });
@@ -221,9 +306,16 @@ function rankOpts() {
 
 // ---------- 描画 ----------
 
+/** @param {string} url */
 const favicon = (url) =>
   chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(url)}&size=32`);
 
+/**
+ * タイトルのうち、入力に一致した部分を太字にした要素を作る。
+ * @param {string} title
+ * @param {string} query
+ * @returns {HTMLSpanElement}
+ */
 function highlight(title, query) {
   const terms = norm(query).split(" ").filter(Boolean);
   const span = document.createElement("span");
@@ -236,6 +328,7 @@ function highlight(title, query) {
   const chars = [...title];
   const normChars = chars.map((c) => norm(c) || c);
   const joined = normChars.join("");
+  /** @type {boolean[]} */
   const marks = new Array(joined.length).fill(false);
   for (const term of terms) {
     const i = joined.indexOf(term);
@@ -255,15 +348,23 @@ function highlight(title, query) {
   return span;
 }
 
+/**
+ * @param {Row} row
+ * @param {number} i
+ * @returns {HTMLLIElement}
+ */
 function rowEl(row, i) {
   const li = document.createElement("li");
-  li.className = "row" + (i === state.sel ? " selected" : "");
-  li.dataset.i = i;
+  li.className = `row${i === state.sel ? " selected" : ""}`;
+  li.dataset.i = String(i);
   const sub = document.createElement("span");
   sub.className = "sub";
   const badge = document.createElement("span");
   badge.className = "badge";
-  let icon = document.createElement("img");
+  const img = document.createElement("img");
+  /** @type {HTMLElement} */
+  let icon = img;
+  /** @type {HTMLElement} */
   let title;
 
   switch (row.type) {
@@ -273,7 +374,7 @@ function rowEl(row, i) {
       return li;
     case "item": {
       const it = row.item;
-      icon.src = favicon(it.url);
+      img.src = favicon(it.url);
       title = highlight(it.title || it.url, $q.value);
       const where =
         it.kind === "tab" ? state.windowLabel?.get(it.windowId) : (it.folderPath || []).join(" / ");
@@ -283,13 +384,13 @@ function rowEl(row, i) {
       if (it.pinned) badge.textContent += " 📌";
       if (it.drifted) {
         badge.textContent += " 固定時から移動";
-        sub.textContent += ` · ホーム: ${it.homeUrl.replace(/^https?:\/\//, "").slice(0, 50)}`;
+        sub.textContent += ` · ホーム: ${(it.homeUrl ?? "").replace(/^https?:\/\//, "").slice(0, 50)}`;
       }
       if (it.audible) badge.textContent += " 🔊";
       break;
     }
     case "kwsearch":
-      icon.src = favicon(row.kw.urlTemplate.replace("%s", ""));
+      img.src = favicon(row.kw.urlTemplate.replace("%s", ""));
       title = document.createElement("span");
       title.className = "title";
       title.textContent = `${row.kw.name} で「${row.text}」を検索`;
@@ -331,17 +432,22 @@ function rowEl(row, i) {
   return li;
 }
 
+/** @param {number} [rankMs] 検索にかかった時間。渡したときだけ表示を更新する */
 function render(rankMs) {
   $list.replaceChildren(...state.rows.map(rowEl));
   requestAnimationFrame(() =>
-    postToHost({ type: "launcher:resize", height: document.querySelector(".panel").offsetHeight }),
+    postToHost({
+      type: "launcher:resize",
+      height: /** @type {HTMLElement} */ (document.querySelector(".panel")).offsetHeight,
+    }),
   );
   $list.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
   if (rankMs != null) $status.dataset.rank = `${rankMs.toFixed(1)}ms`;
-  const base = $status.textContent.replace(/ · 検索 .*$/, "");
+  const base = ($status.textContent ?? "").replace(/ · 検索 .*$/, "");
   $status.textContent = `${base} · 検索 ${$status.dataset.rank || "-"}`;
   // 選んでいる行がピン留めタブなら、固定時の URL に関する操作を案内する
-  const it = state.rows[state.sel]?.item;
+  const row = state.rows[state.sel];
+  const it = row?.type === "item" ? row.item : undefined;
   if (!$keyhint) return;
   $keyhint.hidden = !it?.pinned;
   if (it?.pinned) {
@@ -351,6 +457,7 @@ function render(rankMs) {
   }
 }
 
+/** @param {number} d 動かす行数（1 か -1） */
 function moveSel(d) {
   const n = state.rows.length;
   if (!n) return;
@@ -371,6 +478,7 @@ function closeUi() {
 }
 
 // overlay: ページ側ホストとのやり取り（overlay-protocol.md 4章）
+/** @param {ToHostMessage} msg */
 function postToHost(msg) {
   if (MODE === "overlay") window.parent.postMessage(msg, "*"); // 中身はページに見られて困らないものだけ
 }
@@ -382,6 +490,10 @@ window.addEventListener("message", (e) => {
   }
 });
 
+/**
+ * @param {Row | undefined} row
+ * @param {Mods} mods
+ */
 async function execute(row, mods) {
   if (!row || row.type === "hint") return;
   // ピン留めタブ: ⌥Enter で固定時の URL に戻して切り替え、⌥⇧Enter で今の URL を固定時の URL にする
@@ -400,6 +512,7 @@ async function execute(row, mods) {
   }
   const newtab = MODE === "newtab";
   // where: current（このタブ）/ newTab / newWindow
+  /** @type {Where} */
   let where;
   if (mods.shift) where = "newWindow";
   else if (newtab) where = mods.cmd ? "newTab" : "current";
@@ -437,6 +550,7 @@ async function execute(row, mods) {
   closeUi();
 }
 
+/** @param {Keyword | null} kw */
 function setChip(kw) {
   state.chip = kw;
   $chip.hidden = !kw;
@@ -476,9 +590,10 @@ $q.addEventListener("keydown", (e) => {
   }
 });
 $list.addEventListener("click", (e) => {
+  if (!(e.target instanceof Element)) return;
   const li = e.target.closest(".row");
-  if (!li) return;
-  execute(state.rows[+li.dataset.i], {
+  if (!(li instanceof HTMLElement)) return;
+  execute(state.rows[Number(li.dataset.i)], {
     cmd: e.metaKey || e.ctrlKey,
     shift: e.shiftKey,
     alt: e.altKey,

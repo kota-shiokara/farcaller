@@ -2,8 +2,87 @@
 // docs/search-ranking.md の点数表を実装したもの。
 // ブラウザ（拡張ページ）からも Node（node --test）からも import できる。
 
+// ---------- 型 ----------
+
+/**
+ * 正規化済みの文字列と、その中の単語の先頭位置。
+ * @typedef {{ s: string, w: number[] }} Field
+ */
+
+/**
+ * 候補 1 件ぶんの、検索に使う欄。
+ * @typedef {{ title: Field, altTitle: Field | null, host: Field, folder: Field | null, path: Field }} Fields
+ */
+
+/**
+ * タブとブックマークに共通の項目。
+ * @typedef {object} ItemBase
+ * @property {string} [title]
+ * @property {string} url
+ * @property {string[]} [folderPath]
+ * @property {string} [altTitle] 同じ URL のブックマークに付いていた別のタイトル
+ */
+
+/**
+ * 開いているタブ。
+ * @typedef {object} TabOnly
+ * @property {"tab"} kind
+ * @property {number} tabId
+ * @property {number} [windowId]
+ * @property {number} [index]
+ * @property {boolean} [pinned]
+ * @property {boolean} [audible]
+ * @property {string} [homeUrl] ピン留めしたときの URL
+ * @property {boolean} [drifted] 固定時の URL から移っているか
+ * @property {boolean} [alsoBookmarked] 同じ URL のブックマークがあるか
+ * @property {undefined} [bookmarkId]
+ */
+
+/**
+ * ブックマーク。タブだけが持つ項目は「無い」と明示して、kind を見ずに読めるようにする。
+ * @typedef {object} BookmarkOnly
+ * @property {"bookmark"} kind
+ * @property {string} [bookmarkId]
+ * @property {undefined} [tabId]
+ * @property {undefined} [windowId]
+ * @property {undefined} [index]
+ * @property {undefined} [pinned]
+ * @property {undefined} [audible]
+ * @property {undefined} [homeUrl]
+ * @property {undefined} [drifted]
+ * @property {undefined} [alsoBookmarked]
+ */
+
+/** @typedef {ItemBase & TabOnly} TabItem */
+/** @typedef {ItemBase & BookmarkOnly} BookmarkItem */
+/** @typedef {TabItem | BookmarkItem} RawItem 前処理の前の候補 */
+
+/**
+ * prepare() が足す項目。
+ * @typedef {{ fields: Fields, host: string, key: string }} Prepared
+ */
+
+/** @typedef {RawItem & Prepared} Item 前処理を済ませた候補 */
+
+/**
+ * @typedef {object} RankOpts
+ * @property {Map<number, number>} [mruRank] タブ ID → 最近使った順の順位（0 が最新）
+ * @property {number | null} [activeTabId] 今見ているタブ
+ * @property {string} [hostFilter] このホスト（とそのサブドメイン）だけに絞る
+ * @property {"tab" | "bookmark"} [kindFilter]
+ * @property {number} [limit]
+ */
+
+/** @typedef {{ kind: "search", keyword: string, name: string, urlTemplate: string }} SearchKeyword */
+/** @typedef {{ kind: "filter", keyword: string, name: string, filter: "tab" | "bookmark" }} FilterKeyword */
+/** @typedef {SearchKeyword | FilterKeyword} Keyword */
+
 // ---------- 正規化 ----------
 
+/**
+ * @param {string | null | undefined} s
+ * @returns {string}
+ */
 export function norm(s) {
   if (!s) return "";
   let t = s.normalize("NFKC").toLowerCase();
@@ -12,6 +91,10 @@ export function norm(s) {
   return t.replace(/\s+/g, " ").trim();
 }
 
+/**
+ * @param {string} c 1 文字
+ * @returns {"a" | "d" | "h" | "k" | "s" | "o"}
+ */
 function charClass(c) {
   if (/[a-z]/.test(c)) return "a";
   if (/[0-9]/.test(c)) return "d";
@@ -22,8 +105,14 @@ function charClass(c) {
 }
 
 // 単語の先頭位置の集合（区切り記号の直後、文字種が変わる位置）
+/**
+ * @param {string} f
+ * @returns {number[]}
+ */
 function wordStarts(f) {
+  /** @type {number[]} */
   const starts = [];
+  /** @type {ReturnType<typeof charClass>} */
   let prev = "s";
   for (let i = 0; i < f.length; i++) {
     const cls = charClass(f[i]);
@@ -35,11 +124,16 @@ function wordStarts(f) {
 
 // ---------- URL ----------
 
+/**
+ * 同じページかどうかを比べるためのキー（fragment と末尾のスラッシュを無視）。
+ * @param {string} url
+ * @returns {string}
+ */
 export function urlKey(url) {
   try {
     const u = new URL(url);
     u.hash = "";
-    let s = u.protocol + "//" + u.host.toLowerCase() + u.pathname + u.search;
+    let s = `${u.protocol}//${u.host.toLowerCase()}${u.pathname}${u.search}`;
     if (s.endsWith("/")) s = s.slice(0, -1);
     return s;
   } catch {
@@ -47,14 +141,22 @@ export function urlKey(url) {
   }
 }
 
+/**
+ * @param {string | undefined} url
+ * @returns {string} ホスト名（先頭の www. を除く）。URL として読めなければ空文字
+ */
 export function hostOf(url) {
   try {
-    return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    return new URL(url ?? "").hostname.toLowerCase().replace(/^www\./, "");
   } catch {
     return "";
   }
 }
 
+/**
+ * @param {string} url
+ * @returns {string}
+ */
 function pathOf(url) {
   try {
     return new URL(url).pathname;
@@ -65,29 +167,47 @@ function pathOf(url) {
 
 // ---------- 候補の前処理 ----------
 
-// item: { kind, title, url, folderPath?, altTitle?, ... }
+/**
+ * 候補に検索用の欄を足す。渡したオブジェクト自体を書き換えて返す。
+ * @template {RawItem} T
+ * @param {T} item
+ * @returns {T & Prepared}
+ */
 export function prepare(item) {
+  /**
+   * @param {string} s
+   * @returns {Field}
+   */
   const starts = (s) => ({ s, w: wordStarts(s) });
-  item.fields = {
+  /** @type {Fields} */
+  const fields = {
     title: starts(norm(item.title || item.url)),
     altTitle: item.altTitle ? starts(norm(item.altTitle)) : null,
     host: starts(norm(hostOf(item.url))),
     folder: item.folderPath ? starts(norm(item.folderPath.join("/"))) : null,
     path: starts(norm(pathOf(item.url))),
   };
-  item.host = hostOf(item.url);
-  item.key = urlKey(item.url);
-  return item;
+  return Object.assign(item, { fields, host: hostOf(item.url), key: urlKey(item.url) });
 }
 
-// タブとブックマークを統合する（同じ URL はタブ行に寄せる）
+/**
+ * タブとブックマークを統合する（同じ URL はタブ行に寄せる）
+ * @template {TabItem} T
+ * @template {BookmarkItem} B
+ * @param {T[]} tabs
+ * @param {B[]} bookmarks
+ * @returns {(T | B)[]}
+ */
 export function merge(tabs, bookmarks) {
+  /** @type {Map<string, T[]>} */
   const byKey = new Map();
   for (const t of tabs) {
     const k = urlKey(t.url);
-    if (!byKey.has(k)) byKey.set(k, []);
-    byKey.get(k).push(t);
+    const hits = byKey.get(k);
+    if (hits) hits.push(t);
+    else byKey.set(k, [t]);
   }
+  /** @type {(T | B)[]} */
   const out = [...tabs];
   for (const b of bookmarks) {
     const hits = byKey.get(urlKey(b.url));
@@ -109,6 +229,13 @@ export function merge(tabs, bookmarks) {
 const WEIGHTS = { title: 1.0, altTitle: 0.9, host: 0.8, folder: 0.6, path: 0.4 };
 const SUBSEQ_FIELDS = new Set(["title", "host"]);
 
+/**
+ * 1 つの欄に対する 1 語の点数（docs/search-ranking.md の点数表）。
+ * @param {Field} field
+ * @param {string} t 正規化済みの語
+ * @param {boolean} allowSubseq 飛び飛びの一致を認めるか
+ * @returns {number}
+ */
 function matchField(field, t, allowSubseq) {
   const f = field.s;
   if (!f) return 0;
@@ -145,11 +272,18 @@ function matchField(field, t, allowSubseq) {
   return 0;
 }
 
+const WEIGHT_ENTRIES = /** @type {[keyof Fields, number][]} */ (Object.entries(WEIGHTS));
+
+/**
+ * @param {Item} item
+ * @param {string[]} terms 正規化済みの語（AND）
+ * @returns {number} 一致しなければ 0
+ */
 export function matchScore(item, terms) {
   let total = 0;
   for (const t of terms) {
     let best = 0;
-    for (const [name, w] of Object.entries(WEIGHTS)) {
+    for (const [name, w] of WEIGHT_ENTRIES) {
       const field = item.fields[name];
       if (!field) continue;
       const s = matchField(field, t, SUBSEQ_FIELDS.has(name)) * w;
@@ -161,16 +295,24 @@ export function matchScore(item, terms) {
   return total;
 }
 
-// opts: { mruRank: Map<tabId, rank>, activeTabId, hostFilter, kindFilter, limit }
+/**
+ * @template {Item} T
+ * @param {T[]} items
+ * @param {string} query
+ * @param {RankOpts} [opts]
+ * @returns {{ item: T, score: number }[]} 渡した候補を、その型のまま点数順に返す
+ */
 export function rank(items, query, opts = {}) {
   const terms = norm(query).split(" ").filter(Boolean);
+  /** @type {Map<number, number>} */
   const mru = opts.mruRank || new Map();
+  /** @type {{ item: T, score: number }[]} */
   const results = [];
   for (const it of items) {
     if (opts.kindFilter && it.kind !== opts.kindFilter) continue;
     if (
       opts.hostFilter &&
-      !(it.host === opts.hostFilter || it.host.endsWith("." + opts.hostFilter))
+      !(it.host === opts.hostFilter || it.host.endsWith(`.${opts.hostFilter}`))
     )
       continue;
     let score;
@@ -205,7 +347,12 @@ export function rank(items, query, opts = {}) {
 
 // ---------- ピン留めタブの「固定時の URL」 ----------
 
-// 固定時の URL から「移った」か。オリジンが変わったときだけ移ったとみなす（pinned-tab-home.md 2章）
+/**
+ * 固定時の URL から「移った」か。オリジンが変わったときだけ移ったとみなす（pinned-tab-home.md 2章）
+ * @param {string | undefined} homeUrl
+ * @param {string | undefined} currentUrl
+ * @returns {boolean}
+ */
 export function isDrifted(homeUrl, currentUrl) {
   if (!homeUrl || !currentUrl) return false;
   try {
@@ -217,6 +364,7 @@ export function isDrifted(homeUrl, currentUrl) {
 
 // ---------- サイト内検索 ----------
 
+/** @type {Keyword[]} */
 export const DEFAULT_KEYWORDS = [
   {
     kind: "search",
@@ -247,13 +395,23 @@ export const DEFAULT_KEYWORDS = [
   { kind: "filter", keyword: "b", name: "ブックマーク", filter: "bookmark" },
 ];
 
-// 入力全体（空白無し）がキーワードと完全一致するか
+/**
+ * 入力全体（空白無し）がキーワードと完全一致するか
+ * @param {string} input
+ * @param {Keyword[]} keywords
+ * @returns {Keyword | null}
+ */
 export function findKeyword(input, keywords) {
   const q = norm(input);
   if (!q || q.includes(" ")) return null;
   return keywords.find((k) => norm(k.keyword) === q) || null;
 }
 
+/**
+ * @param {Pick<SearchKeyword, "urlTemplate">} kw
+ * @param {string} text
+ * @returns {string}
+ */
 export function buildSearchUrl(kw, text) {
   const url = kw.urlTemplate.replace("%s", encodeURIComponent(text));
   const proto = new URL(url).protocol;
@@ -261,6 +419,10 @@ export function buildSearchUrl(kw, text) {
   return url;
 }
 
+/**
+ * @param {string} input
+ * @returns {boolean}
+ */
 export function looksLikeUrl(input) {
   const s = input.trim();
   if (/^https?:\/\//i.test(s)) return true;

@@ -1,42 +1,81 @@
 // spike 診断ページ。結果は results に集め、最後に Markdown でコピーできる。
 import { merge, prepare, rank } from "./core.js";
 
+/** @typedef {import("./core.js").BookmarkItem} BookmarkItem */
+/** @typedef {import("./core.js").TabItem} TabItem */
+
+/**
+ * @param {chrome.tabs.Tab} t
+ * @returns {t is chrome.tabs.Tab & { id: number }}
+ */
+const hasId = (t) => t.id !== undefined;
+
+/** @type {Record<string, unknown>} */
 const results = {};
-const $ = (id) => document.getElementById(id);
+/**
+ * diag.html にある要素を ID で取る。
+ * @param {string} id
+ */
+const $ = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
+/**
+ * @param {string} id 結果を出す要素の ID
+ * @param {unknown} obj
+ */
 const show = (id, obj) => {
   $(id).textContent = typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
 };
+/**
+ * @param {string} key results に入れるときの名前
+ * @param {string} id 結果を出す要素の ID
+ * @param {unknown} obj
+ */
 const record = (key, id, obj) => {
   results[key] = obj;
   show(id, obj);
   renderSummary();
 };
-const errMsg = (e) => String(e?.message || e);
+/**
+ * @param {unknown} e
+ * @returns {string}
+ */
+const errMsg = (e) =>
+  String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message || e);
 
 // 0. 環境
 const env = {
   userAgent: navigator.userAgent,
   chromeVersion: (navigator.userAgent.match(/Chrome\/([\d.]+)/) || [])[1],
-  platform: navigator.userAgentData?.platform || navigator.platform,
+  platform:
+    /** @type {Navigator & { userAgentData?: { platform?: string } }} */ (navigator).userAgentData
+      ?.platform || navigator.platform,
   extensionId: chrome.runtime.id,
 };
 record("env", "env", env);
 
 // 1. フォーカス
-const { focusStrategy = "none" } = await chrome.storage.local.get("focusStrategy");
-document.querySelector(`input[name=fs][value=${focusStrategy}]`).checked = true;
-document
-  .querySelectorAll("input[name=fs]")
-  .forEach((r) =>
-    r.addEventListener("change", () => chrome.storage.local.set({ focusStrategy: r.value })),
-  );
+const { focusStrategy = "none" } = /** @type {{ focusStrategy?: string }} */ (
+  await chrome.storage.local.get("focusStrategy")
+);
+/** @type {HTMLInputElement} */ (
+  document.querySelector(`input[name=fs][value=${focusStrategy}]`)
+).checked = true;
+/** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll("input[name=fs]")).forEach(
+  (r) => {
+    r.addEventListener("change", () => chrome.storage.local.set({ focusStrategy: r.value }));
+  },
+);
+/** @returns {Promise<import("./background.js").LogEntry[]>} */
 async function getLog() {
-  const { spikeLog = [] } = await chrome.storage.local.get("spikeLog");
+  const { spikeLog = [] } = /** @type {{ spikeLog?: import("./background.js").LogEntry[] }} */ (
+    await chrome.storage.local.get("spikeLog")
+  );
   return spikeLog;
 }
 $("focusShow").onclick = async () => {
   const log = await getLog();
-  const { focusStrategy: fs = "none" } = await chrome.storage.local.get("focusStrategy");
+  const { focusStrategy: fs = "none" } = /** @type {{ focusStrategy?: string }} */ (
+    await chrome.storage.local.get("focusStrategy")
+  );
   const probes = log.filter((l) => l.kind === "focus-probe");
   record("focus", "focusOut", {
     currentStrategy: fs,
@@ -54,6 +93,12 @@ $("logClear").onclick = async () => {
 };
 
 // 2. 所要時間
+/**
+ * @param {chrome.bookmarks.BookmarkTreeNode[]} nodes
+ * @param {string[]} path
+ * @param {BookmarkItem[]} out
+ * @returns {BookmarkItem[]}
+ */
 function flatten(nodes, path, out) {
   for (const n of nodes) {
     if (n.url) out.push({ kind: "bookmark", title: n.title, url: n.url, folderPath: path });
@@ -63,6 +108,7 @@ function flatten(nodes, path, out) {
 }
 $("timing").onclick = async () => {
   const runs = [];
+  /** @type {import("./core.js").Item[]} */
   let items = [];
   for (let i = 0; i < 5; i++) {
     const t0 = performance.now();
@@ -70,8 +116,8 @@ $("timing").onclick = async () => {
     const t1 = performance.now();
     const bms = flatten(tree, [], []);
     items = merge(
-      tabs.map((t) => ({
-        kind: "tab",
+      tabs.filter(hasId).map((t) => ({
+        kind: /** @type {const} */ ("tab"),
         title: t.title,
         url: t.url || "",
         tabId: t.id,
@@ -101,7 +147,10 @@ $("timing").onclick = async () => {
 // 3. lastAccessed
 $("lastAccessed").onclick = async () => {
   const tabs = await chrome.tabs.query({});
-  const withLA = tabs.filter((t) => typeof t.lastAccessed === "number");
+  const withLA = tabs.filter(
+    /** @returns {t is chrome.tabs.Tab & { lastAccessed: number }} */
+    (t) => typeof t.lastAccessed === "number",
+  );
   record("lastAccessed", "lastAccessedOut", {
     tabs: tabs.length,
     withLastAccessed: withLA.length,
@@ -130,7 +179,7 @@ $("openShortcuts").onclick = async () => {
     await chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
     results.openShortcutsPage = "tabs.create で開けた";
   } catch (e) {
-    results.openShortcutsPage = "失敗: " + errMsg(e);
+    results.openShortcutsPage = `失敗: ${errMsg(e)}`;
   }
   show("cmdsOut", results.openShortcutsPage);
   renderSummary();
@@ -145,9 +194,7 @@ $("openPopup").onclick = async () => {
     record(
       "openPopupFromPage",
       "openPopupOut",
-      "失敗: " +
-        errMsg(e) +
-        (typeof chrome.action.openPopup !== "function" ? "（関数が無い）" : ""),
+      `失敗: ${errMsg(e)}${typeof chrome.action.openPopup !== "function" ? "（関数が無い）" : ""}`,
     );
   }
 };
@@ -155,7 +202,10 @@ $("openPopup").onclick = async () => {
 // 6. favicon
 $("favicon").onclick = async () => {
   const tabs = (await chrome.tabs.query({}))
-    .filter((t) => /^https?:/.test(t.url || ""))
+    .filter(
+      /** @returns {t is chrome.tabs.Tab & { url: string }} */
+      (t) => /^https?:/.test(t.url || ""),
+    )
     .slice(0, 5);
   const out = $("faviconOut");
   out.textContent = "";
@@ -176,27 +226,30 @@ $("favicon").onclick = async () => {
     ),
   );
   results.favicon = res;
-  out.append("\n" + JSON.stringify(res, null, 2));
+  out.append(`\n${JSON.stringify(res, null, 2)}`);
   renderSummary();
 };
 
 // 7. tabs.create
-results.tabsCreate = {};
-document.querySelectorAll("button[data-url]").forEach(
-  (b) =>
-    (b.onclick = async () => {
-      const url = b.dataset.url;
-      try {
-        const t = await chrome.tabs.create({ url, active: false });
-        results.tabsCreate[url] =
-          `作成された（tab.url=${t.pendingUrl || t.url || "?"}）。実際に開いたかは目で確認`;
-      } catch (e) {
-        results.tabsCreate[url] = "失敗: " + errMsg(e);
-      }
-      show("createOut", results.tabsCreate);
-      renderSummary();
-    }),
-);
+/** @type {Record<string, string>} */
+const tabsCreate = {};
+results.tabsCreate = tabsCreate;
+/** @type {NodeListOf<HTMLButtonElement>} */ (
+  document.querySelectorAll("button[data-url]")
+).forEach((b) => {
+  b.onclick = async () => {
+    const url = b.dataset.url ?? ""; // セレクタで data-url のあるボタンだけを選んでいる
+    try {
+      const t = await chrome.tabs.create({ url, active: false });
+      tabsCreate[url] =
+        `作成された（tab.url=${t.pendingUrl || t.url || "?"}）。実際に開いたかは目で確認`;
+    } catch (e) {
+      tabsCreate[url] = `失敗: ${errMsg(e)}`;
+    }
+    show("createOut", tabsCreate);
+    renderSummary();
+  };
+});
 
 // 8. %s ブックマーク
 $("bmPercent").onclick = async () => {
@@ -216,7 +269,7 @@ $("bmPercent").onclick = async () => {
       same: readBack.url === input,
     });
   } catch (e) {
-    record("bookmarkPercentS", "bmPercentOut", "失敗: " + errMsg(e));
+    record("bookmarkPercentS", "bmPercentOut", `失敗: ${errMsg(e)}`);
   } finally {
     if (folder) await chrome.bookmarks.removeTree(folder.id).catch(() => {});
   }
