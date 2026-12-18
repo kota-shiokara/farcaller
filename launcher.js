@@ -1,52 +1,33 @@
 // ランチャー UI。mode=overlay（ページ中央の iframe）/ popup / window（独立ウィンドウ）/ newtab（新しいタブの置き換え、既定）。
+import { flattenBookmarks, tabToItem, windowLabels } from "./core/collect.js";
+import { DEFAULT_KEYWORDS, findKeyword } from "./core/keyword.js";
+import { merge, prepare } from "./core/merge.js";
+import { mruOrder, mruRankOf } from "./core/mru.js";
+import { planExecute } from "./core/open.js";
 import {
-  buildSearchUrl,
-  DEFAULT_KEYWORDS,
-  findKeyword,
-  hostOf,
-  isDrifted,
-  looksLikeUrl,
-  merge,
-  norm,
-  prepare,
-  rank,
-} from "./core.js";
+  describeRow,
+  firstSelectable,
+  highlightMarks,
+  nextSelectable,
+  pinnedKeyHint,
+  buildRows as rowsFor,
+} from "./core/rows.js";
+import { statusText, withSearchTime } from "./core/status.js";
+import { hostOf } from "./core/url.js";
 
 // ---------- 型 ----------
 
-/** @typedef {import("./core.js").BookmarkItem} BookmarkItem */
-/** @typedef {import("./core.js").Keyword} Keyword */
-/** @typedef {import("./core.js").SearchKeyword} SearchKeyword */
+/** @typedef {import("./core/types.js").Keyword} Keyword */
+/** @typedef {import("./core/types.js").LauncherItem} LauncherItem */
+/** @typedef {import("./core/types.js").Mods} Mods */
+/** @typedef {import("./core/types.js").PinHome} PinHome */
+/** @typedef {import("./core/types.js").Row} Row */
 /** @typedef {import("./background.js").Message} Message */
-/** @typedef {import("./background.js").PinHome} PinHome */
-/** @typedef {import("./background.js").Where} Where */
 
 /**
  * ID を持つタブ。tabs.query などが返すタブは必ず ID を持つ。
  * @typedef {chrome.tabs.Tab & { id: number }} TabWithId
  */
-
-/**
- * このページが作るタブの候補。ウィンドウと並び順をいつも持つ。
- * @typedef {import("./core.js").TabItem & { windowId: number, index: number }} LauncherTab
- */
-
-/**
- * 前処理を済ませた候補。
- * @typedef {(LauncherTab | BookmarkItem) & import("./core.js").Prepared} LauncherItem
- */
-
-/**
- * 候補リストの 1 行。
- * @typedef {{ type: "hint", text: string }
- *   | { type: "item", item: LauncherItem, score: number }
- *   | { type: "kwsearch", kw: SearchKeyword, text: string }
- *   | { type: "url", url: string }
- *   | { type: "web", text: string }
- *   | { type: "site", text: string, host: string }} Row
- */
-
-/** @typedef {{ cmd: boolean, shift: boolean, alt: boolean }} Mods 押されていた修飾キー */
 
 /**
  * overlay のとき、ページ側のホスト（overlay-host.js）へ送るメッセージ（overlay-protocol.md 4章）。
@@ -154,30 +135,6 @@ async function applyFocusStrategy() {
 
 // ---------- 候補を集める ----------
 
-/**
- * @param {chrome.bookmarks.BookmarkTreeNode[]} nodes
- * @param {string[]} path
- * @param {BookmarkItem[]} out
- * @returns {BookmarkItem[]}
- */
-function flattenBookmarks(nodes, path, out) {
-  for (const n of nodes) {
-    if (n.url) {
-      if (n.url.startsWith("javascript:")) continue; // ブックマークレットは除外
-      out.push({
-        kind: "bookmark",
-        title: n.title,
-        url: n.url,
-        bookmarkId: n.id,
-        folderPath: path,
-      });
-    } else if (n.children) {
-      flattenBookmarks(n.children, n.title ? [...path, n.title] : path, out);
-    }
-  }
-  return out;
-}
-
 async function collect() {
   const t1 = performance.now();
   const [allTabs, tree, self, { mru = [], pinHome = {} }, { keywords }] = await Promise.all([
@@ -206,15 +163,8 @@ async function collect() {
   }
 
   // MRU: lastAccessed があればそれを使い、無ければ SW の記録
-  const hasLastAccessed = tabs.some((t) => typeof t.lastAccessed === "number");
-  const order = hasLastAccessed
-    ? [...tabs].sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0)).map((t) => t.id)
-    : mru;
-  order
-    .filter((id) => id !== state.selfTabId)
-    .forEach((id, i) => {
-      state.mruRank.set(id, i);
-    });
+  const { hasLastAccessed, order } = mruOrder(tabs, mru);
+  for (const [id, i] of mruRankOf(order, state.selfTabId)) state.mruRank.set(id, i);
   if (MODE === "newtab") {
     // Cmd+T を押す前に見ていたタブ = 自分を除いた MRU 先頭
     const prevId = order.find((id) => id !== state.selfTabId);
@@ -222,27 +172,10 @@ async function collect() {
     state.prevHost = prev ? hostOf(prev.url) : "";
   }
 
-  const tabItems = tabs
-    .filter((t) => t.id !== state.selfTabId)
-    .map((t) => ({
-      kind: /** @type {const} */ ("tab"),
-      title: t.title,
-      url: t.url || t.pendingUrl || "",
-      tabId: t.id,
-      windowId: t.windowId,
-      index: t.index,
-      pinned: t.pinned,
-      audible: t.audible,
-      homeUrl: t.pinned ? pinHome[t.id] : undefined,
-      drifted: t.pinned && isDrifted(pinHome[t.id], t.url),
-    }));
+  const tabItems = tabs.filter((t) => t.id !== state.selfTabId).map((t) => tabToItem(t, pinHome));
   const bmItems = flattenBookmarks(tree, [], []);
   state.items = merge(tabItems, bmItems).map(prepare);
-  // ウィンドウ ID（54478603 のような内部値）ではなく、出てきた順の番号で見せる。1 枚だけなら出さない
-  const winIds = [...new Set(tabs.map((t) => t.windowId))];
-  state.windowLabel = new Map(
-    winIds.length > 1 ? winIds.map((id, i) => [id, `ウィンドウ ${i + 1}`]) : [],
-  );
+  state.windowLabel = windowLabels(tabs);
   const t3 = performance.now();
 
   const timing = {
@@ -254,49 +187,24 @@ async function collect() {
     sinceLoadMs: Math.round(t3 - T0),
     hasLastAccessed,
   };
-  $status.textContent =
-    `タブ ${timing.tabs} / ブックマーク ${timing.bookmarks} · API ${timing.apiMs}ms · 前処理 ${timing.prepareMs}ms` +
-    ` · 読み込みから ${timing.sinceLoadMs}ms · lastAccessed ${hasLastAccessed ? "あり" : "なし"}`;
+  $status.textContent = statusText(timing);
   send({ type: "log", kind: "timing", data: timing });
 }
 
 // ---------- 候補の組み立て ----------
 
 function buildRows() {
-  const text = $q.value;
-  /** @type {Row[]} */
-  const rows = [];
   const t = performance.now();
-
-  if (state.chip?.kind === "search") {
-    if (text.trim()) rows.push({ type: "kwsearch", kw: state.chip, text });
-    const host = hostOf(state.chip.urlTemplate.replace("%s", "x"));
-    if (text.trim()) {
-      for (const r of rank(state.items, text, { ...rankOpts(), hostFilter: host }))
-        rows.push({ type: "item", ...r });
-    }
-  } else {
-    const kindFilter = state.chip?.kind === "filter" ? state.chip.filter : undefined;
-    const kw = state.chip ? null : findKeyword(text, state.keywords);
-    if (kw)
-      rows.push({
-        type: "hint",
-        text: `Tab キーで「${kw.name}」${kw.kind === "search" ? "を検索" : "に絞り込み"}`,
-      });
-    if (!state.chip && looksLikeUrl(text))
-      rows.push({
-        type: "url",
-        url: /^https?:/i.test(text) ? text.trim() : `https://${text.trim()}`,
-      });
-    for (const r of rank(state.items, text, { ...rankOpts(), kindFilter }))
-      rows.push({ type: "item", ...r });
-    if (!state.chip && text.trim()) {
-      rows.push({ type: "web", text });
-      if (state.prevHost) rows.push({ type: "site", text, host: state.prevHost });
-    }
-  }
+  const rows = rowsFor({
+    text: $q.value,
+    chip: state.chip,
+    items: state.items,
+    keywords: state.keywords,
+    prevHost: state.prevHost,
+    rankOpts: rankOpts(),
+  });
   state.rows = rows;
-  state.sel = rows.findIndex((r) => r.type !== "hint");
+  state.sel = firstSelectable(rows);
   render(performance.now() - t);
 }
 
@@ -317,33 +225,19 @@ const favicon = (url) =>
  * @returns {HTMLSpanElement}
  */
 function highlight(title, query) {
-  const terms = norm(query).split(" ").filter(Boolean);
+  const marks = highlightMarks(title, query);
   const span = document.createElement("span");
   span.className = "title";
-  if (!terms.length) {
+  if (!marks) {
     span.textContent = title;
     return span;
   }
-  // 正規化後の文字列と元の文字列は長さが変わりうるので、元文字列を1文字ずつ正規化して対応づける
-  const chars = [...title];
-  const normChars = chars.map((c) => norm(c) || c);
-  const joined = normChars.join("");
-  /** @type {boolean[]} */
-  const marks = new Array(joined.length).fill(false);
-  for (const term of terms) {
-    const i = joined.indexOf(term);
-    if (i >= 0) for (let k = i; k < i + term.length; k++) marks[k] = true;
-  }
-  let pos = 0;
-  for (let ci = 0; ci < chars.length; ci++) {
-    const len = normChars[ci].length;
-    const on = marks.slice(pos, pos + len).some(Boolean);
-    pos += len;
+  for (const { ch, on } of marks) {
     if (on) {
       const m = document.createElement("mark");
-      m.textContent = chars[ci];
+      m.textContent = ch;
       span.append(m);
-    } else span.append(chars[ci]);
+    } else span.append(ch);
   }
   return span;
 }
@@ -357,76 +251,36 @@ function rowEl(row, i) {
   const li = document.createElement("li");
   li.className = `row${i === state.sel ? " selected" : ""}`;
   li.dataset.i = String(i);
+  if (row.type === "hint") {
+    li.className = "row hint";
+    li.textContent = row.text;
+    return li;
+  }
+  const view = describeRow(row, state.windowLabel);
   const sub = document.createElement("span");
   sub.className = "sub";
+  sub.textContent = view.sub;
   const badge = document.createElement("span");
   badge.className = "badge";
-  const img = document.createElement("img");
+  badge.textContent = view.badge;
   /** @type {HTMLElement} */
-  let icon = img;
+  let icon;
+  if ("pageUrl" in view.icon) {
+    const img = document.createElement("img");
+    img.src = favicon(view.icon.pageUrl);
+    icon = img;
+  } else {
+    icon = document.createElement("span");
+    icon.className = "icon";
+    icon.textContent = view.icon.text;
+  }
   /** @type {HTMLElement} */
   let title;
-
-  switch (row.type) {
-    case "hint":
-      li.className = "row hint";
-      li.textContent = row.text;
-      return li;
-    case "item": {
-      const it = row.item;
-      img.src = favicon(it.url);
-      title = highlight(it.title || it.url, $q.value);
-      const where =
-        it.kind === "tab" ? state.windowLabel?.get(it.windowId) : (it.folderPath || []).join(" / ");
-      sub.textContent = where ? `${it.host} · ${where}` : it.host;
-      badge.textContent =
-        it.kind === "tab" ? (it.alsoBookmarked ? "タブ★" : "タブ") : "ブックマーク";
-      if (it.pinned) badge.textContent += " 📌";
-      if (it.drifted) {
-        badge.textContent += " 固定時から移動";
-        sub.textContent += ` · ホーム: ${(it.homeUrl ?? "").replace(/^https?:\/\//, "").slice(0, 50)}`;
-      }
-      if (it.audible) badge.textContent += " 🔊";
-      break;
-    }
-    case "kwsearch":
-      img.src = favicon(row.kw.urlTemplate.replace("%s", ""));
-      title = document.createElement("span");
-      title.className = "title";
-      title.textContent = `${row.kw.name} で「${row.text}」を検索`;
-      sub.textContent = buildSearchUrl(row.kw, row.text);
-      badge.textContent = "サイト内検索";
-      break;
-    case "url":
-      icon = document.createElement("span");
-      icon.className = "icon";
-      icon.textContent = "↗";
-      title = document.createElement("span");
-      title.className = "title";
-      title.textContent = row.url;
-      sub.textContent = "この URL を開く";
-      badge.textContent = "URL";
-      break;
-    case "web":
-      icon = document.createElement("span");
-      icon.className = "icon";
-      icon.textContent = "🔍";
-      title = document.createElement("span");
-      title.className = "title";
-      title.textContent = `「${row.text}」をウェブで検索`;
-      sub.textContent = "既定の検索エンジン";
-      badge.textContent = "検索";
-      break;
-    case "site":
-      icon = document.createElement("span");
-      icon.className = "icon";
-      icon.textContent = "🔍";
-      title = document.createElement("span");
-      title.className = "title";
-      title.textContent = `${row.host} 内で「${row.text}」を検索`;
-      sub.textContent = `site:${row.host} ${row.text}`;
-      badge.textContent = "検索";
-      break;
+  if (row.type === "item") title = highlight(view.title, $q.value);
+  else {
+    title = document.createElement("span");
+    title.className = "title";
+    title.textContent = view.title;
   }
   li.append(icon, title, badge, sub);
   return li;
@@ -443,29 +297,18 @@ function render(rankMs) {
   );
   $list.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
   if (rankMs != null) $status.dataset.rank = `${rankMs.toFixed(1)}ms`;
-  const base = ($status.textContent ?? "").replace(/ · 検索 .*$/, "");
-  $status.textContent = `${base} · 検索 ${$status.dataset.rank || "-"}`;
+  $status.textContent = withSearchTime($status.textContent ?? "", $status.dataset.rank);
   // 選んでいる行がピン留めタブなら、固定時の URL に関する操作を案内する
-  const row = state.rows[state.sel];
-  const it = row?.type === "item" ? row.item : undefined;
+  const hint = pinnedKeyHint(state.rows[state.sel]);
   if (!$keyhint) return;
-  $keyhint.hidden = !it?.pinned;
-  if (it?.pinned) {
-    $keyhint.textContent = it.homeUrl
-      ? `⌥Enter: 固定時の URL に戻して切り替え · ⌥⇧Enter: 今の URL を固定時の URL にする`
-      : `⌥⇧Enter: 今の URL を固定時の URL にする（まだ記録が無い）`;
-  }
+  $keyhint.hidden = hint === null;
+  if (hint !== null) $keyhint.textContent = hint;
 }
 
 /** @param {number} d 動かす行数（1 か -1） */
 function moveSel(d) {
-  const n = state.rows.length;
-  if (!n) return;
-  let i = state.sel;
-  for (let step = 0; step < n; step++) {
-    i = (i + d + n) % n;
-    if (state.rows[i].type !== "hint") break;
-  }
+  const i = nextSelectable(state.rows, state.sel, d);
+  if (i === null) return;
   state.sel = i;
   render();
 }
@@ -495,59 +338,45 @@ window.addEventListener("message", (e) => {
  * @param {Mods} mods
  */
 async function execute(row, mods) {
-  if (!row || row.type === "hint") return;
-  // ピン留めタブ: ⌥Enter で固定時の URL に戻して切り替え、⌥⇧Enter で今の URL を固定時の URL にする
-  if (mods.alt && row.type === "item" && row.item.pinned) {
-    const it = row.item;
-    if (mods.shift) {
+  const newtab = MODE === "newtab";
+  const act = planExecute(row, mods, newtab);
+  const currentTabId = state.selfTabId;
+  switch (act.do) {
+    case "none":
+      return;
+    case "setHome": {
+      const it = act.item;
       await send({ type: "setHome", tabId: it.tabId });
       it.homeUrl = it.url;
       it.drifted = false;
       return render();
     }
-    if (it.homeUrl) {
-      await send({ type: "resetPinned", tabId: it.tabId, activate: true });
+    case "resetPinned":
+      await send({ type: "resetPinned", tabId: act.tabId, activate: true });
       return closeUi();
-    }
+    case "switch":
+      await send({
+        type: "switch",
+        tabId: act.tabId,
+        windowId: act.windowId,
+        closeTabId: newtab ? state.selfTabId : null,
+      });
+      return closeUi();
+    case "open":
+      await send({
+        type: "open",
+        url: act.url,
+        where: act.where,
+        currentTabId,
+        baseTabId: state.activeTabId,
+      });
+      return closeUi();
+    case "webSearch":
+      await send({ type: "webSearch", text: act.text, where: act.where, currentTabId });
+      return closeUi();
+    case "close":
+      return closeUi();
   }
-  const newtab = MODE === "newtab";
-  // where: current（このタブ）/ newTab / newWindow
-  /** @type {Where} */
-  let where;
-  if (mods.shift) where = "newWindow";
-  else if (newtab) where = mods.cmd ? "newTab" : "current";
-  else where = "newTab";
-  const currentTabId = state.selfTabId;
-
-  if (row.type === "item" && row.item.kind === "tab" && !(mods.cmd || mods.shift)) {
-    const it = row.item;
-    await send({
-      type: "switch",
-      tabId: it.tabId,
-      windowId: it.windowId,
-      closeTabId: newtab ? state.selfTabId : null,
-    });
-    return closeUi();
-  }
-  // タブ行 + Cmd: newtab ならこのタブで同じ URL、popup なら新しいタブ
-  if (row.type === "item" && row.item.kind === "tab" && mods.cmd)
-    where = newtab ? "current" : "newTab";
-
-  const url =
-    row.type === "item"
-      ? row.item.url
-      : row.type === "url"
-        ? row.url
-        : row.type === "kwsearch"
-          ? buildSearchUrl(row.kw, row.text)
-          : null;
-  if (url) {
-    await send({ type: "open", url, where, currentTabId, baseTabId: state.activeTabId });
-  } else if (row.type === "web" || row.type === "site") {
-    const text = row.type === "site" ? `site:${row.host} ${row.text}` : row.text;
-    await send({ type: "webSearch", text, where, currentTabId });
-  }
-  closeUi();
 }
 
 /** @param {Keyword | null} kw */

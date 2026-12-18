@@ -1,8 +1,17 @@
 // spike 診断ページ。結果は results に集め、最後に Markdown でコピーできる。
-import { merge, prepare, rank } from "./core.js";
+import {
+  chromeVersionOf,
+  commandsReport,
+  flattenForTiming,
+  focusReport,
+  lastAccessedReport,
+  summaryMarkdown,
+} from "./core/diag-report.js";
+import { errMsg } from "./core/log.js";
+import { merge, prepare } from "./core/merge.js";
+import { rank } from "./core/score.js";
 
-/** @typedef {import("./core.js").BookmarkItem} BookmarkItem */
-/** @typedef {import("./core.js").TabItem} TabItem */
+/** @typedef {import("./core/types.js").LogEntry} LogEntry */
 
 /**
  * @param {chrome.tabs.Tab} t
@@ -34,17 +43,11 @@ const record = (key, id, obj) => {
   show(id, obj);
   renderSummary();
 };
-/**
- * @param {unknown} e
- * @returns {string}
- */
-const errMsg = (e) =>
-  String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message || e);
 
 // 0. 環境
 const env = {
   userAgent: navigator.userAgent,
-  chromeVersion: (navigator.userAgent.match(/Chrome\/([\d.]+)/) || [])[1],
+  chromeVersion: chromeVersionOf(navigator.userAgent),
   platform:
     /** @type {Navigator & { userAgentData?: { platform?: string } }} */ (navigator).userAgentData
       ?.platform || navigator.platform,
@@ -64,9 +67,9 @@ const { focusStrategy = "none" } = /** @type {{ focusStrategy?: string }} */ (
     r.addEventListener("change", () => chrome.storage.local.set({ focusStrategy: r.value }));
   },
 );
-/** @returns {Promise<import("./background.js").LogEntry[]>} */
+/** @returns {Promise<LogEntry[]>} */
 async function getLog() {
-  const { spikeLog = [] } = /** @type {{ spikeLog?: import("./background.js").LogEntry[] }} */ (
+  const { spikeLog = [] } = /** @type {{ spikeLog?: LogEntry[] }} */ (
     await chrome.storage.local.get("spikeLog")
   );
   return spikeLog;
@@ -76,16 +79,7 @@ $("focusShow").onclick = async () => {
   const { focusStrategy: fs = "none" } = /** @type {{ focusStrategy?: string }} */ (
     await chrome.storage.local.get("focusStrategy")
   );
-  const probes = log.filter((l) => l.kind === "focus-probe");
-  record("focus", "focusOut", {
-    currentStrategy: fs,
-    note: "docHasFocus / inputFocused が true なら、ページ側にフォーカスが来ている。firstKeyMs が null ならページは打鍵を受け取っていない",
-    probes: probes.slice(-10),
-    commandLog: log
-      .filter((l) => l.kind === "openPopup-from-command" || l.kind === "open-launcher")
-      .slice(-10),
-    installed: log.filter((l) => l.kind === "installed").slice(-1),
-  });
+  record("focus", "focusOut", focusReport(log, fs));
 };
 $("logClear").onclick = async () => {
   await chrome.storage.local.set({ spikeLog: [] });
@@ -93,28 +87,15 @@ $("logClear").onclick = async () => {
 };
 
 // 2. 所要時間
-/**
- * @param {chrome.bookmarks.BookmarkTreeNode[]} nodes
- * @param {string[]} path
- * @param {BookmarkItem[]} out
- * @returns {BookmarkItem[]}
- */
-function flatten(nodes, path, out) {
-  for (const n of nodes) {
-    if (n.url) out.push({ kind: "bookmark", title: n.title, url: n.url, folderPath: path });
-    else if (n.children) flatten(n.children, n.title ? [...path, n.title] : path, out);
-  }
-  return out;
-}
 $("timing").onclick = async () => {
   const runs = [];
-  /** @type {import("./core.js").Item[]} */
+  /** @type {import("./core/types.js").Item[]} */
   let items = [];
   for (let i = 0; i < 5; i++) {
     const t0 = performance.now();
     const [tabs, tree] = await Promise.all([chrome.tabs.query({}), chrome.bookmarks.getTree()]);
     const t1 = performance.now();
-    const bms = flatten(tree, [], []);
+    const bms = flattenForTiming(tree, [], []);
     items = merge(
       tabs.filter(hasId).map((t) => ({
         kind: /** @type {const} */ ("tab"),
@@ -147,32 +128,13 @@ $("timing").onclick = async () => {
 // 3. lastAccessed
 $("lastAccessed").onclick = async () => {
   const tabs = await chrome.tabs.query({});
-  const withLA = tabs.filter(
-    /** @returns {t is chrome.tabs.Tab & { lastAccessed: number }} */
-    (t) => typeof t.lastAccessed === "number",
-  );
-  record("lastAccessed", "lastAccessedOut", {
-    tabs: tabs.length,
-    withLastAccessed: withLA.length,
-    sample: withLA
-      .sort((a, b) => b.lastAccessed - a.lastAccessed)
-      .slice(0, 5)
-      .map((t) => ({
-        title: (t.title || "").slice(0, 30),
-        lastAccessed: new Date(t.lastAccessed).toISOString(),
-        active: t.active,
-      })),
-  });
+  record("lastAccessed", "lastAccessedOut", lastAccessedReport(tabs));
 };
 
 // 4. ショートカット
 $("cmds").onclick = async () => {
   const cmds = await chrome.commands.getAll();
-  record(
-    "commands",
-    "cmdsOut",
-    cmds.map((c) => ({ name: c.name, shortcut: c.shortcut || "(未割り当て)" })),
-  );
+  record("commands", "cmdsOut", commandsReport(cmds));
 };
 $("openShortcuts").onclick = async () => {
   try {
@@ -285,13 +247,7 @@ $("search").onclick = () => {
 
 // まとめ
 function renderSummary() {
-  const md = [
-    `## spike 結果（${new Date().toISOString().slice(0, 10)}）`,
-    "",
-    "```json",
-    JSON.stringify(results, null, 2),
-    "```",
-  ].join("\n");
+  const md = summaryMarkdown(results, new Date().toISOString().slice(0, 10));
   show("summary", md);
   return md;
 }
