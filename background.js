@@ -1,26 +1,17 @@
 // Service Worker: MRU の記録、タブ操作の代行、検証用ログ。
 
+import { appendLog, errMsg } from "./core/log.js";
+import { dropFromMru, touchMru } from "./core/mru.js";
+import { fallbackWindowBounds, fallbackWindowUrl, searchQuery } from "./core/open.js";
+import { buildPinHomeBackup, rebuildPinHome } from "./core/pinned.js";
+import { isRestrictedUrl } from "./core/url.js";
+
 // ---------- 型 ----------
 
-/**
- * 検証ログ 1 件。at と kind のほかは、記録する側が自由に足す。
- * @typedef {{ at: string, kind: string, [key: string]: unknown }} LogEntry
- */
-
-/**
- * ピン留めタブの固定時の URL（タブ ID → URL）。
- * @typedef {{ [tabId: number]: string | undefined }} PinHome
- */
-
-/**
- * 再起動をまたぐ控え。タブ ID は変わるので、並び順で突き合わせる。
- * @typedef {{ windowIndex: number, pinnedIndex: number, homeUrl: string }} PinHomeBackup
- */
-
-/**
- * URL をどこに開くか。
- * @typedef {"current" | "newTab" | "newWindow"} Where
- */
+/** @typedef {import("./core/types.js").LogEntry} LogEntry */
+/** @typedef {import("./core/types.js").PinHome} PinHome */
+/** @typedef {import("./core/types.js").PinHomeBackup} PinHomeBackup */
+/** @typedef {import("./core/types.js").Where} Where */
 
 /**
  * UI（launcher.js）から届くメッセージ。
@@ -35,14 +26,6 @@
 
 /** @typedef {{ ok: true } | { ok: false, error: string }} Result */
 
-/**
- * 例外を文字列にする。
- * @param {unknown} e
- * @returns {string}
- */
-const errMsg = (e) =>
-  String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message || e);
-
 const LOG_KEY = "spikeLog";
 
 /**
@@ -53,8 +36,9 @@ export async function log(kind, data) {
   const { [LOG_KEY]: list = [] } = /** @type {{ spikeLog?: LogEntry[] }} */ (
     await chrome.storage.local.get(LOG_KEY)
   );
-  list.push({ at: new Date().toISOString(), kind, ...data });
-  await chrome.storage.local.set({ [LOG_KEY]: list.slice(-200) });
+  await chrome.storage.local.set({
+    [LOG_KEY]: appendLog(list, new Date().toISOString(), kind, data),
+  });
 }
 
 // ---------- MRU（tab.lastAccessed が使えない場合の保険） ----------
@@ -62,8 +46,7 @@ export async function log(kind, data) {
 /** @param {number} tabId */
 async function touch(tabId) {
   const { mru = [] } = /** @type {{ mru?: number[] }} */ (await chrome.storage.session.get("mru"));
-  const next = [tabId, ...mru.filter((id) => id !== tabId)].slice(0, 200);
-  await chrome.storage.session.set({ mru: next });
+  await chrome.storage.session.set({ mru: touchMru(mru, tabId) });
 }
 
 chrome.tabs.onActivated.addListener(({ tabId }) => touch(tabId));
@@ -74,12 +57,11 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 });
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   const { mru = [] } = /** @type {{ mru?: number[] }} */ (await chrome.storage.session.get("mru"));
-  await chrome.storage.session.set({ mru: mru.filter((id) => id !== tabId) });
+  await chrome.storage.session.set({ mru: dropFromMru(mru, tabId) });
 });
 
 // ---------- ピン留めタブの「固定時の URL」（pinned-tab-home.md） ----------
-// storage.session "pinHome": { [tabId]: homeUrl }（このセッション用）
-// storage.local  "pinHomeBackup": [{ windowIndex, pinnedIndex, homeUrl }]（再起動をまたぐ控え。並び順で突き合わせる）
+// 保存の形と突き合わせ方は core/pinned.js。
 
 /** @returns {Promise<PinHome>} */
 async function getHomes() {
@@ -94,17 +76,7 @@ async function saveHomes(pinHome) {
   await chrome.storage.session.set({ pinHome });
   // 控えを今の並びで作り直す
   const wins = await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] });
-  /** @type {PinHomeBackup[]} */
-  const backup = [];
-  wins.forEach((w, windowIndex) => {
-    (w.tabs ?? [])
-      .filter((t) => t.pinned)
-      .forEach((t, pinnedIndex) => {
-        const homeUrl = t.id === undefined ? undefined : pinHome[t.id];
-        if (homeUrl) backup.push({ windowIndex, pinnedIndex, homeUrl });
-      });
-  });
-  await chrome.storage.local.set({ pinHomeBackup: backup });
+  await chrome.storage.local.set({ pinHomeBackup: buildPinHomeBackup(wins, pinHome) });
 }
 
 // 起動時・拡張の再読み込み時: 控えと並び順で突き合わせ、無ければ今の URL を固定時の URL とみなす
@@ -115,28 +87,7 @@ async function rebuildHomes(reason) {
   );
   const current = await getHomes();
   const wins = await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] });
-  /** @type {PinHome} */
-  const pinHome = {};
-  let fromBackup = 0;
-  let fromCurrent = 0;
-  wins.forEach((w, windowIndex) => {
-    (w.tabs ?? [])
-      .filter((t) => t.pinned)
-      .forEach((t, pinnedIndex) => {
-        if (t.id === undefined) return;
-        const b = pinHomeBackup.find(
-          (x) => x.windowIndex === windowIndex && x.pinnedIndex === pinnedIndex,
-        );
-        if (current[t.id]) pinHome[t.id] = current[t.id];
-        else if (b) {
-          pinHome[t.id] = b.homeUrl;
-          fromBackup++;
-        } else {
-          pinHome[t.id] = t.url || t.pendingUrl;
-          fromCurrent++;
-        }
-      });
-  });
+  const { pinHome, fromBackup, fromCurrent } = rebuildPinHome(wins, pinHomeBackup, current);
   await saveHomes(pinHome);
   await log("pin-home-rebuild", {
     reason,
@@ -205,17 +156,9 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 /** @param {chrome.tabs.Tab | undefined} tab 元のタブ */
 async function openWindowFallback(tab) {
   const win = tab ? await chrome.windows.get(tab.windowId) : await chrome.windows.getLastFocused();
-  const width = 720;
-  const height = 480;
-  const left = Math.round((win.left ?? 0) + ((win.width ?? width) - width) / 2);
-  const top = Math.round((win.top ?? 0) + (win.height ?? height) * 0.15);
-  const q = new URLSearchParams({
-    mode: "window",
-    tab: String(tab?.id ?? ""),
-    win: String(win.id),
-  });
+  const { width, height, left, top } = fallbackWindowBounds(win);
   await chrome.windows.create({
-    url: `launcher.html?${q}`,
+    url: fallbackWindowUrl(tab?.id, win.id),
     type: "popup",
     width,
     height,
@@ -224,9 +167,6 @@ async function openWindowFallback(tab) {
     focused: true,
   });
 }
-
-const RESTRICTED =
-  /^(chrome|chrome-extension|chrome-search|chrome-untrusted|devtools|view-source|about|edge):|^https:\/\/(chromewebstore\.google\.com|chrome\.google\.com\/webstore)/;
 
 chrome.commands.onCommand.addListener(async (command, tab) => {
   if (command === "reset-pinned") {
@@ -238,7 +178,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
   const entry = { command, hasTabArg: !!tab, tabUrl: tab?.url?.slice(0, 60) };
   // 1) 今のタブに中央オーバーレイ（明らかに注入できないページは最初から飛ばす。
   //    失敗を待ってから openPopup() を呼ぶと、ショートカット由来の「ユーザー操作」扱いが切れるかもしれないため）
-  if (tab?.id != null && !RESTRICTED.test(tab.url || "")) {
+  if (tab?.id != null && !isRestrictedUrl(tab.url || "")) {
     try {
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
@@ -314,14 +254,9 @@ chrome.runtime.onMessage.addListener((/** @type {Message} */ msg, _sender, sendR
       case "open":
         await openUrl(msg.url, msg.where, msg.currentTabId, msg.baseTabId);
         return { ok: true };
-      case "webSearch": {
-        /** @type {chrome.search.QueryInfo} */
-        const opts = { text: msg.text };
-        if (msg.where === "current" && msg.currentTabId != null) opts.tabId = msg.currentTabId;
-        else opts.disposition = msg.where === "newWindow" ? "NEW_WINDOW" : "NEW_TAB";
-        await chrome.search.query(opts);
+      case "webSearch":
+        await chrome.search.query(searchQuery(msg.text, msg.where, msg.currentTabId));
         return { ok: true };
-      }
       case "resetPinned":
         return await resetPinned(msg.tabId, { activate: msg.activate });
       case "setHome":

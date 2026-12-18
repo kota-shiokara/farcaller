@@ -9,13 +9,31 @@ Spotlight のように「ショートカット → 入力 → Enter」で、開�
 | ファイル                            | 内容                                                                                                                                                                      |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `manifest.json`                     | MV3。ポップアップ、ショートカット 2 つ（`_execute_action` と `open-launcher`）。2026-12-15 に新しいタブの置き換えを外し、`scripting` / `activeTab` を追加                 |
-| `overlay-host.js`                   | ページに注入する薄いホスト。背景マスクと iframe（launcher.html）を出し入れする                                                                                            |
-| `core.js`                           | 検索ロジック（正規化・点数・統合・キーワード）。chrome.* を呼ばない                                                                                                       |
-| `core.test.mjs`                     | `core.js` の単体テスト（docs/search-ranking.md のテストケース）                                                                                                           |
-| `launcher.{html,js,css}`            | ランチャー UI。`?mode=overlay`（ページ中央）/ `popup` / `window`（独立ウィンドウ）で共通                                                                                  |
-| `background.js`                     | MRU 記録、タブ操作の代行、検証ログ。`open-launcher` で オーバーレイ → ポップアップ → 独立ウィンドウ の順に試す                                                            |
+| `overlay-host.js`                   | ページに注入する薄いホスト。背景マスクと iframe（launcher.html）を出し入れする。モジュールではないので `core/` は使わない                                                 |
+| `core/`                             | chrome.* も DOM も使わない純粋なロジック。テストは対象の隣の `*.test.js`（下の表）                                                                                        |
+| `launcher.{html,js,css}`            | ランチャー UI。`?mode=overlay`（ページ中央）/ `popup` / `window`（独立ウィンドウ）で共通。Chrome から読んだ値を `core/` に渡し、結果を DOM に出す                         |
+| `background.js`                     | MRU 記録、タブ操作の代行、検証ログ。`open-launcher` で オーバーレイ → ポップアップ → 独立ウィンドウ の順に試す。UI から届くメッセージの形（`Message`）もここ              |
 | （`background.js` / `launcher.js`） | 2026-12-16: ピン留めタブの固定時の URL を記録し、`⌥Enter` で戻す・`⌥⇧Enter` で今の URL を固定時の URL にする。専用ショートカット `reset-pinned`（キーは自分で割り当てる） |
 | `diag.{html,js}`                    | 診断ページ（拡張の「オプション」から開く）。要検証項目をボタンで確かめ、Markdown でコピー                                                                                 |
+
+`core/` の中身:
+
+| ファイル         | 内容                                                                                                |
+| ---------------- | --------------------------------------------------------------------------------------------------- |
+| `types.js`       | モジュールをまたぐデータの形（候補、キーワード、行、開き方、固定時の URL、検証ログ）。型だけ        |
+| `normalize.js`   | 文字列の正規化、単語の先頭位置                                                                      |
+| `url.js`         | URL のキー・ホスト・パス、URL らしい入力の判定、注入できない URL の判定                             |
+| `merge.js`       | 候補の前処理（`prepare`）と、タブとブックマークの統合（`merge`）                                    |
+| `score.js`       | 点数と並べ替え（`rank`。docs/search-ranking.md の点数表とテストケース）                             |
+| `keyword.js`     | サイト内検索のキーワード（既定の一覧、完全一致の判定、検索 URL）                                    |
+| `pinned.js`      | ピン留めタブの固定時の URL（移ったかの判定、控えの作成と突き合わせ）                                |
+| `collect.js`     | Chrome から読んだタブ・ブックマークを候補の形にする（ブックマークツリーの平坦化、ウィンドウの名前） |
+| `mru.js`         | 最近使ったタブの順                                                                                  |
+| `rows.js`        | 候補リストの行の組み立て、行に出す文言、強調、選択の移動                                            |
+| `open.js`        | 行を実行したときにすることと開き方（where）、検索の渡し方、独立ウィンドウの位置                     |
+| `status.js`      | ランチャー下端の状態表示の文言                                                                      |
+| `log.js`         | 検証ログへの追記、例外の文字列化                                                                    |
+| `diag-report.js` | 診断ページが出す結果の整形（試作の検証用）                                                          |
 
 ビルド不要・依存無し。
 
@@ -47,11 +65,12 @@ npm test        # テストだけ
 
 ## 現状（2026-12-18）
 
-- コードは試作（`farcaller-spike`、manifest 0.0.3）を取り込み、検査に通るよう型注釈と lint の修正を入れたもの。ファイルは平置きで、`core/` への分割はまだしていない。
-- **検査は 4 段とも通る**（manifest → Biome → tsc → テスト 15 件）。検査を黙らせる書き方（`@ts-ignore`、`biome-ignore`、設定を緩める変更）は使っていない。`any` が残るのは雛形から来た `scripts/check-manifest.mjs` の 3 か所だけ。
-- 型は JSDoc で付けた。候補やキーワードの形は `core.js`、UI と Service Worker の間のメッセージ（`Message`）や検証ログ（`LogEntry`）の形は `background.js` に定義し、他のファイルは `import("./core.js").Item` のように参照する。
-- 型と lint を通すための書き換えは、動きが変わらない形にとどめた。動きが変わりうる 2 点（`autofocus` 属性と `role="listbox"` を外したこと）は「決めたこと」と「Chrome での確認待ち」に書いた。
-- この変更は Chrome の実機ではまだ確かめていない。`chrome.*` を差し替えたモックのページでは、ランチャーの表示・絞り込み・キーワード検索・行のクリックが、実行時エラーなく動いた。
+- コードは試作（`farcaller-spike`、manifest 0.0.3）を取り込み、検査に通るよう型注釈と lint の修正を入れ、そのあと純粋なロジックを `core/` に分けたもの。
+- **検査は 4 段とも通る**（manifest → Biome → tsc → テスト 63 件。うち 15 件は分割前からのテストで、内容は変えていない）。検査を黙らせる書き方（`@ts-ignore`、`biome-ignore`、設定を緩める変更）は使っていない。`any` が残るのは雛形から来た `scripts/check-manifest.mjs` の 3 か所だけ。
+- 型は JSDoc で付けた。モジュールをまたぐデータの形は `core/types.js`、UI と Service Worker の間のメッセージ（`Message`）の形は `background.js` に定義し、他のファイルは `import("./core/types.js").Item` のように参照する。
+- `core/` への分割は、動きを変えない構成変更として行った。関数の中身はそのまま移し、`launcher.js`・`background.js`・`diag.js` は Chrome から読んだ値を `core/` の関数に渡して結果を使う形にした。`manifest.json`・HTML・`overlay-host.js` は変えていない。
+- 型と lint を通すための書き換えも、動きが変わらない形にとどめた。動きが変わりうる 2 点（`autofocus` 属性と `role="listbox"` を外したこと）は「決めたこと」と「Chrome での確認待ち」に書いた。
+- これらの変更は Chrome の実機ではまだ確かめていない。`chrome.*` を差し替えたモックのページでは、ランチャーの表示・絞り込み・キーワード検索・行のクリックと、診断ページの各ボタン、`background.js` の読み込みとメッセージの処理が、実行時エラーなく動いた。
 
 ## 決めたこと
 
@@ -60,6 +79,8 @@ npm test        # テストだけ
 - 2026-12-16: minstrel とは別の拡張のままにする。既存タブへの切り替えなど似た処理も共有しない（ユーザー判断）。
 - 2026-12-18: `launcher.html` の入力欄から `autofocus` 属性を外した（Biome の `noAutofocus`）。入力欄へのフォーカスは、`launcher.js` が起動時に呼ぶ `$q.focus()` と、ウィンドウがフォーカスを得たときの `$q.focus()` で行う。実機での確認が済むまでは仮の判断で、フォーカスが来なくなっていたら属性を戻すことを先に検討する。
 - 2026-12-18: 候補リストの `<ul>` から `role="listbox"` を外した（Biome の `noNoninteractiveElementToInteractiveRole`）。行に `role="option"` も選択中の行を伝える属性も無く、リストボックスとしては元から成り立っていなかった。見た目とキー操作は変わらない。読み上げへの対応は本実装で作り直す。
+- 2026-12-18: 純粋なロジックを `core/` に分けた。docs/design.md 追記 A の構成案（`src/` の下に `core/`・`platform/`・`ui/`・`content/`・`options/`）のうち、採ったのは `core/` だけ。`src/` は作らず（ビルドが無く、リポジトリのディレクトリをそのまま Chrome に読み込むため。共通の規約も `core/` を直下に置く）、`launcher.*`・`background.js`・`overlay-host.js`・`diag.*` は直下のままにした。これらを動かすと `manifest.json` の参照、`web_accessible_resources`、`overlay-host.js` が組み立てる iframe の URL、Service Worker からの相対 URL が一度に変わり、どれも実機でしか確かめられない。実機確認が済むまでは、動きが変わりうる移動を重ねない。`platform/`（chrome.* を呼ぶ層を別ファイルにする）も同じ理由で見送り、chrome.* の呼び出しは `launcher.js` と `background.js` に残した。
+- 2026-12-18: 診断ページの計測用のブックマーク平坦化（`core/diag-report.js` の `flattenForTiming`）は、ランチャーのもの（`core/collect.js` の `flattenBookmarks`）とまとめなかった。ブックマークレットを除くかどうかと `bookmarkId` の有無が違い、まとめると診断ページの件数が変わるため。
 
 ## Chrome での確認待ち
 
@@ -87,3 +108,14 @@ npm test        # テストだけ
 6. ピン留めタブを別のサイトへ移動させてからランチャーを開く。その行に「固定時から移動」と「ホーム: …」が出て、⌥Enter で固定時の URL に戻る。
 7. オーバーレイを開いた状態で、背景の暗い部分をクリックすると閉じる。Esc でも、もう一度ショートカットを押しても閉じる。
 8. 診断ページのボタンを上から順に押す。それぞれ結果が出て、「結果を Markdown でコピー」でコピーできる。
+
+### 3. `core/` に分けたあとも、Service Worker と各ページが読み込めるか（2026-12-18）
+
+`background.js`・`launcher.js`・`diag.js` が `core/` の下のファイルを `import` するようにした。`background.js` が `import` を持つのはこれが初めて（manifest の `"type": "module"` は元からある）。動きは変えていないが、実機では未確認。
+
+1. `chrome://extensions` で拡張を再読み込みする。カードに「エラー」のボタンが出ず、「Service Worker」のリンクが「無効」になっていない。
+2. 「Service Worker」のリンクを押して DevTools を開く。Console に `import` の失敗（`Failed to load module script` や `An unknown error occurred when fetching the script` など）が出ていない。
+3. ランチャーを開く（オーバーレイとポップアップの両方）。候補が並び、下端に「タブ … / ブックマーク … · 検索 …ms」が出る。真っ白や空のリストのままなら、ランチャーの上で右クリック →「検証」の Console を見る。
+4. 診断ページを開き、「1. 新しいタブのフォーカス」の「ログを表示」を押す。`installed` に、1 で再読み込みした時刻の記録が 1 件出る（Service Worker が起動時の処理を終えられた印）。
+5. そのうえで、上の「2. ひととおりの操作が動くか」の 1〜8 を通す。特に、分割で経路が変わった次の操作を見る: ブックマークの行（フォルダの道筋が出る）、ピン留めタブの行（「固定時から移動」「ホーム: …」と下の案内）、`chrome://extensions` のタブでショートカットを押したときの独立ウィンドウ（元のウィンドウの中央やや上に 720×480 で出る）、「◯◯をウェブで検索」の行。
+6. Chrome を終了して起動し直す。ピン留めタブを別のサイトへ移動させてあった場合、ランチャーのその行に「固定時から移動」が残っている（再起動をまたぐ控えの突き合わせ）。

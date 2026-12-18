@@ -2,22 +2,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  buildSearchUrl,
-  DEFAULT_KEYWORDS,
-  findKeyword,
-  isDrifted,
-  looksLikeUrl,
-  merge,
-  norm,
-  prepare,
-  rank,
-  urlKey,
-} from "./core.js";
+import { prepare } from "./merge.js";
+import { rank } from "./score.js";
 
-/** @typedef {import("./core.js").TabItem} TabItem */
-/** @typedef {import("./core.js").BookmarkItem} BookmarkItem */
-/** @typedef {import("./core.js").Prepared} Prepared */
+/** @typedef {import("./types.js").TabItem} TabItem */
+/** @typedef {import("./types.js").BookmarkItem} BookmarkItem */
+/** @typedef {import("./types.js").Prepared} Prepared */
 
 let nextId = 1;
 /**
@@ -36,17 +26,6 @@ const tab = (title, url, extra = {}) =>
  */
 const bm = (title, url, folderPath = ["ブックマークバー"]) =>
   prepare({ kind: "bookmark", title, url, folderPath });
-
-test("正規化: 全角・半角カナ・カタカナ→ひらがな", () => {
-  assert.equal(norm("ｶﾚﾝﾀﾞｰ"), "かれんだー");
-  assert.equal(norm("カレンダー"), "かれんだー");
-  assert.equal(norm("ＧｉｔＨｕｂ　Ｄｏｃｓ"), "github docs");
-});
-
-test("URL キー: fragment と末尾スラッシュを無視、クエリは区別", () => {
-  assert.equal(urlKey("https://Example.com/a/#x"), urlKey("https://example.com/a"));
-  assert.notEqual(urlKey("https://example.com/?id=1"), urlKey("https://example.com/?id=2"));
-});
 
 test("gh で GitHub のタブが先頭", () => {
   const items = [
@@ -73,16 +52,6 @@ test("フォルダ名とタイトルの AND", () => {
   const r = rank(items, "仕事 設計");
   assert.equal(r.length, 1);
   assert.equal(r[0].item.title, "設計メモ");
-});
-
-test("同じ URL のタブとブックマークは1行（★付きタブ）", () => {
-  const t = tab("Spec page", "https://wiki.example/spec#top");
-  const b = bm("仕様書", "https://wiki.example/spec");
-  const items = merge([t], [b]);
-  assert.equal(items.length, 1);
-  assert.equal(items[0].alsoBookmarked, true);
-  prepare(items[0]); // altTitle を反映
-  assert.equal(rank(items, "仕様書")[0].item.kind, "tab"); // ブックマーク名でもタブが引ける
 });
 
 test("今見ているタブは下がる", () => {
@@ -143,41 +112,8 @@ test("ホスト絞り込み（サイト内検索モード中）", () => {
   );
 });
 
-test("キーワード: 完全一致のときだけ", () => {
-  assert.equal(findKeyword("yt", DEFAULT_KEYWORDS)?.name, "YouTube");
-  assert.equal(findKeyword("y", DEFAULT_KEYWORDS), null);
-  assert.equal(findKeyword("yt 猫", DEFAULT_KEYWORDS), null);
-  const yt = DEFAULT_KEYWORDS[1];
-  assert.ok(yt.kind === "search");
-  assert.equal(
-    buildSearchUrl(yt, "猫 動画"),
-    "https://www.youtube.com/results?search_query=%E7%8C%AB%20%E5%8B%95%E7%94%BB",
-  );
-  assert.throws(() => buildSearchUrl({ urlTemplate: "javascript:alert(%s)" }, "x"));
-});
-
-test("URL らしさ", () => {
-  assert.ok(looksLikeUrl("example.co.jp/path"));
-  assert.ok(looksLikeUrl("https://x"));
-  assert.ok(looksLikeUrl("localhost.test:8080"));
-  assert.ok(!looksLikeUrl("react docs"));
-  assert.ok(!looksLikeUrl("node.js 入門"));
-});
-
-test("固定時の URL からのずれ: オリジンが変わったときだけ", () => {
-  assert.equal(
-    isDrifted("https://x.cybozu.com/g/portal", "https://x.cybozu.com/g/schedule"),
-    false,
-  );
-  assert.equal(
-    isDrifted("https://x.cybozu.com/g/portal", "https://teams.microsoft.com/l/meetup-join/1"),
-    true,
-  );
-  assert.equal(isDrifted(undefined, "https://a.example/"), false);
-});
-
 test("空入力: 移っていないピン留めタブは後ろ、移ったピン留めタブは下げない", () => {
-  const pinnedStay = tab("Portal", "https://x.cybozu.com/g/portal", {
+  const pinnedStay = tab("Portal", "https://portal.example.com/portal", {
     pinned: true,
     drifted: false,
   });
