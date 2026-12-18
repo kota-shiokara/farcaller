@@ -1,5 +1,5 @@
 // 検索ロジック（chrome.* を呼ばない純粋関数）。
-// thought-experiment/farcaller/search-ranking.md の点数表を実装したもの。
+// docs/search-ranking.md の点数表を実装したもの。
 // ブラウザ（拡張ページ）からも Node（node --test）からも import できる。
 
 // ---------- 正規化 ----------
