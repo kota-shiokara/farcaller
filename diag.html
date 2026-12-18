@@ -25,71 +25,71 @@
   <section>
     <h2>1. 新しいタブのフォーカス（最優先）</h2>
     <p>方式を選んでから Cmd+T を何度か押し、<b>すぐに文字を打つ</b>。打った文字がランチャーの入力欄に入るか、アドレスバーに入るかを目で見る。下のログには、ページ側から見たフォーカス状態が記録される。</p>
-    <label><input type="radio" name="fs" value="none"> none（autofocus のみ）</label>
+    <label><input type="radio" name="fs" value="none"> none（入力欄への focus() のみ）</label>
     <label><input type="radio" name="fs" value="redirect"> redirect（拡張の別 URL に tabs.update）</label>
     <label><input type="radio" name="fs" value="recreate"> recreate（タブを作り直す）</label>
-    <div><button id="focusShow">ログを表示</button><button id="logClear">ログを消す</button></div>
+    <div><button type="button" id="focusShow">ログを表示</button><button type="button" id="logClear">ログを消す</button></div>
     <pre id="focusOut"></pre>
   </section>
 
   <section>
     <h2>2. 候補集めの所要時間</h2>
-    <button id="timing">5 回計測</button>
+    <button type="button" id="timing">5 回計測</button>
     <pre id="timingOut"></pre>
   </section>
 
   <section>
     <h2>3. tab.lastAccessed</h2>
-    <button id="lastAccessed">調べる</button>
+    <button type="button" id="lastAccessed">調べる</button>
     <pre id="lastAccessedOut"></pre>
   </section>
 
   <section>
     <h2>4. ショートカット（Cmd+T を割り当てられるか）</h2>
     <p><code>chrome://extensions/shortcuts</code> で「（検証用）Cmd+T を割り当てられるか試す」に Cmd+T を入れてみる。入らなければ予約キー。入った場合は、普通のページで Cmd+T を押し、新しいタブが開くかポップアップが出るかを見る（下のログに onCommand の結果が出る）。</p>
-    <button id="cmds">現在の割り当てを表示</button>
-    <button id="openShortcuts">ショートカット設定を開く（tabs.create で開けるかの検証も兼ねる）</button>
+    <button type="button" id="cmds">現在の割り当てを表示</button>
+    <button type="button" id="openShortcuts">ショートカット設定を開く（tabs.create で開けるかの検証も兼ねる）</button>
     <pre id="cmdsOut"></pre>
   </section>
 
   <section>
     <h2>5. action.openPopup()</h2>
     <p>このページのボタン（ユーザー操作あり）から呼ぶ場合と、onCommand（4 のショートカット）から呼ぶ場合の両方を見る。</p>
-    <button id="openPopup">ここから openPopup()</button>
+    <button type="button" id="openPopup">ここから openPopup()</button>
     <pre id="openPopupOut"></pre>
   </section>
 
   <section>
     <h2>6. favicon（_favicon）</h2>
-    <button id="favicon">開いているタブ上位 5 件で試す</button>
+    <button type="button" id="favicon">開いているタブ上位 5 件で試す</button>
     <pre id="faviconOut"></pre>
   </section>
 
   <section>
     <h2>7. tabs.create で開けない URL</h2>
     <p class="warn">成功するとタブが開く。開いたタブは手で閉じてよい。</p>
-    <button data-url="javascript:void(0)">javascript:</button>
-    <button data-url="chrome://version">chrome://version</button>
-    <button data-url="file:///">file:///</button>
+    <button type="button" data-url="javascript:void(0)">javascript:</button>
+    <button type="button" data-url="chrome://version">chrome://version</button>
+    <button type="button" data-url="file:///">file:///</button>
     <pre id="createOut"></pre>
   </section>
 
   <section>
     <h2>8. %s を含む URL をブックマークに保存できるか</h2>
     <p class="warn">「その他のブックマーク」に一時フォルダ「spike-tmp」を作り、ブックマークを 1 件作って読み戻し、フォルダごと削除する。</p>
-    <button id="bmPercent">試す</button>
+    <button type="button" id="bmPercent">試す</button>
     <pre id="bmPercentOut"></pre>
   </section>
 
   <section>
     <h2>9. chrome.search</h2>
-    <button id="search">API の有無を確認</button>
+    <button type="button" id="search">API の有無を確認</button>
     <pre id="searchOut"></pre>
   </section>
 
   <section>
     <h2>まとめ</h2>
-    <button id="copy">結果を Markdown でコピー</button>
+    <button type="button" id="copy">結果を Markdown でコピー</button>
     <pre id="summary"></pre>
   </section>
 

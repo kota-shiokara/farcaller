@@ -15,9 +15,25 @@ import {
   urlKey,
 } from "./core.js";
 
+/** @typedef {import("./core.js").TabItem} TabItem */
+/** @typedef {import("./core.js").BookmarkItem} BookmarkItem */
+/** @typedef {import("./core.js").Prepared} Prepared */
+
 let nextId = 1;
+/**
+ * @param {string} title
+ * @param {string} url
+ * @param {Partial<TabItem>} [extra]
+ * @returns {TabItem & Prepared}
+ */
 const tab = (title, url, extra = {}) =>
   prepare({ kind: "tab", title, url, tabId: nextId++, ...extra });
+/**
+ * @param {string} title
+ * @param {string} url
+ * @param {string[]} [folderPath]
+ * @returns {BookmarkItem & Prepared}
+ */
 const bm = (title, url, folderPath = ["ブックマークバー"]) =>
   prepare({ kind: "bookmark", title, url, folderPath });
 
@@ -128,11 +144,13 @@ test("ホスト絞り込み（サイト内検索モード中）", () => {
 });
 
 test("キーワード: 完全一致のときだけ", () => {
-  assert.equal(findKeyword("yt", DEFAULT_KEYWORDS).name, "YouTube");
+  assert.equal(findKeyword("yt", DEFAULT_KEYWORDS)?.name, "YouTube");
   assert.equal(findKeyword("y", DEFAULT_KEYWORDS), null);
   assert.equal(findKeyword("yt 猫", DEFAULT_KEYWORDS), null);
+  const yt = DEFAULT_KEYWORDS[1];
+  assert.ok(yt.kind === "search");
   assert.equal(
-    buildSearchUrl(DEFAULT_KEYWORDS[1], "猫 動画"),
+    buildSearchUrl(yt, "猫 動画"),
     "https://www.youtube.com/results?search_query=%E7%8C%AB%20%E5%8B%95%E7%94%BB",
   );
   assert.throws(() => buildSearchUrl({ urlTemplate: "javascript:alert(%s)" }, "x"));

@@ -2,14 +2,20 @@
 // 背景マスクと iframe（拡張の launcher.html）を出し入れするだけで、タブやブックマークの情報は持たない。
 // ショートカットのたびに executeScript で流し込まれるので、2回目以降はトグルとして動く。
 (() => {
-  if (globalThis.__launcherHost) {
-    globalThis.__launcherHost.toggle();
+  // ページのグローバルに置く目印。モジュールではないので、型はこのローカル変数に付ける
+  const host = /** @type {typeof globalThis & { __launcherHost?: { toggle: () => void } }} */ (
+    globalThis
+  );
+  if (host.__launcherHost) {
+    host.__launcherHost.toggle();
     return;
   }
 
   const EXT_ORIGIN = new URL(chrome.runtime.getURL("/")).origin;
   const MAX_H_RATIO = 0.7;
-  let root = null; // ページに足す要素
+  /** @type {HTMLDivElement | null} ページに足す要素 */
+  let root = null;
+  /** @type {HTMLIFrameElement | null} */
   let iframe = null;
 
   function open() {
@@ -33,7 +39,7 @@
     iframe.src = chrome.runtime.getURL("launcher.html?mode=overlay");
     iframe.setAttribute("allow", "clipboard-write");
     shadow.append(iframe);
-    shadow.querySelector(".backdrop").addEventListener("mousedown", close);
+    shadow.querySelector(".backdrop")?.addEventListener("mousedown", close);
     (document.body || document.documentElement).append(root);
 
     window.addEventListener("message", onMessage);
@@ -51,14 +57,15 @@
     iframe = null;
   }
 
+  /** @param {MessageEvent} e */
   function onMessage(e) {
     // 送り元が自分の iframe（拡張のページ）であることを確かめる
     if (!iframe || e.source !== iframe.contentWindow || e.origin !== EXT_ORIGIN) return;
-    const msg = e.data || {};
+    const msg = /** @type {import("./launcher.js").ToHostMessage} */ (e.data || {});
     switch (msg.type) {
       case "launcher:ready":
         iframe.focus();
-        iframe.contentWindow.postMessage({ type: "launcher:focus" }, EXT_ORIGIN);
+        iframe.contentWindow?.postMessage({ type: "launcher:focus" }, EXT_ORIGIN);
         break;
       case "launcher:resize":
         iframe.style.height = `${Math.min(msg.height, window.innerHeight * MAX_H_RATIO)}px`;
@@ -70,6 +77,7 @@
   }
 
   // フォーカスが iframe に移らなかった場合でも Esc で閉じられるように
+  /** @param {KeyboardEvent} e */
   function onPageKey(e) {
     if (e.key === "Escape") {
       e.stopPropagation();
@@ -82,6 +90,6 @@
     if (document.visibilityState === "hidden") close();
   }
 
-  globalThis.__launcherHost = { toggle: () => (root ? close() : open()) };
+  host.__launcherHost = { toggle: () => (root ? close() : open()) };
   open();
 })();

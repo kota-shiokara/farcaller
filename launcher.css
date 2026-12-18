@@ -34,6 +34,9 @@ body {
   background: var(--bg);
   color: var(--fg);
 }
+.panel {
+  background: var(--panel);
+}
 body.popup {
   width: 640px;
   background: var(--panel);
@@ -47,9 +50,6 @@ body.overlay .panel {
   overflow: hidden;
 }
 body.window {
-  background: var(--panel);
-}
-.panel {
   background: var(--panel);
 }
 body.newtab .panel {
