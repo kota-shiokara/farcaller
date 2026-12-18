@@ -11,7 +11,7 @@ Spotlight のように「ショートカット → 入力 → Enter」で、開�
 | `manifest.json`                     | MV3。ポップアップ、ショートカット 2 つ（`_execute_action` と `open-launcher`）。2026-12-15 に新しいタブの置き換えを外し、`scripting` / `activeTab` を追加                 |
 | `overlay-host.js`                   | ページに注入する薄いホスト。背景マスクと iframe（launcher.html）を出し入れする                                                                                            |
 | `core.js`                           | 検索ロジック（正規化・点数・統合・キーワード）。chrome.* を呼ばない                                                                                                       |
-| `core.test.mjs`                     | `core.js` の単体テスト（search-ranking.md のテストケース）                                                                                                                |
+| `core.test.mjs`                     | `core.js` の単体テスト（docs/search-ranking.md のテストケース）                                                                                                           |
 | `launcher.{html,js,css}`            | ランチャー UI。`?mode=overlay`（ページ中央）/ `popup` / `window`（独立ウィンドウ）で共通                                                                                  |
 | `background.js`                     | MRU 記録、タブ操作の代行、検証ログ。`open-launcher` で オーバーレイ → ポップアップ → 独立ウィンドウ の順に試す                                                            |
 | （`background.js` / `launcher.js`） | 2026-12-16: ピン留めタブの固定時の URL を記録し、`⌥Enter` で戻す・`⌥⇧Enter` で今の URL を固定時の URL にする。専用ショートカット `reset-pinned`（キーは自分で割り当てる） |
@@ -38,6 +38,12 @@ npm test        # テストだけ
 ```
 
 通信はしない。ブックマークとタブは Chrome API から直接読む。
+
+## 設計
+
+検討の経緯と設計は [docs/](./docs/) にある。まず [docs/README.md](./docs/README.md)（現在地と結論）を読む。試作で確かめたことと、残っている実機確認の項目は [docs/spike-2026-12-15.md](./docs/spike-2026-12-15.md)。
+
+文書は追記が基本で、変えたときは末尾の更新履歴に残す。
 
 ## 現状（2026-12-17）
 
